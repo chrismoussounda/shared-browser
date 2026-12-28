@@ -1,7 +1,7 @@
 export const VIEW_PAGE = `<!doctype html>
 <html lang="fr">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>Navigateur partagé</title>
 <style>
   :root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 18%, transparent); --on: #1f6f5c; }
