@@ -1,0 +1,53 @@
+# Shared browser
+
+One Chrome for every Claude Code session on a Windows PC, driven over MCP. Each session works in its own spaces, with its own cookies.
+
+## How it works
+
+- `src/bridge.ts` is the MCP server Claude Code starts for each session. It starts the shared server when needed, carries messages to it, and connects again by itself after a restart.
+- `src/server.ts` listens on `127.0.0.1:8951`. It holds the browser, the spaces, the MCP sessions and the page where the user watches.
+- A space without a name is thrown away with its session. A named space keeps its login: saved after each network call, encrypted with a key Windows ties to the user account, and restored next time in the same project.
+- One session at a time can use a space. When the session ends, even killed, its spaces close and are free again.
+- Chrome closes when no space is open. Idle spaces close after 30 minutes, or sooner when memory is short.
+
+## Install
+
+Needs Node 22.18 or newer and Google Chrome.
+
+```sh
+npm install
+claude mcp add --scope user shared-browser -- node C:/path/to/app/src/bridge.ts
+```
+
+## Watch and take control
+
+```sh
+node src/open-view.ts
+```
+
+The page shows every open space live. **Prendre la main** pauses the session and lets you click, scroll and type, until you give control back or stop for five minutes. **Ouvrir une vraie fenêtre** opens a normal Chrome window for sites that refuse a sign-in without one, such as Google; close it and the login goes into the space.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SHARED_BROWSER_PORT` | `8951` | Local port |
+| `SHARED_BROWSER_DATA` | `%LOCALAPPDATA%\shared-browser` | Logins, files, journal, server log |
+| `SHARED_BROWSER_MAX_SPACES` | `8` | Open spaces at the same time |
+| `SHARED_BROWSER_MIN_FREE_MB` | `500` | Below this free memory, no new space opens |
+| `SHARED_BROWSER_IDLE_MS` | `1800000` | Time before an unused space closes |
+| `SHARED_BROWSER_USER_CONTROL_MS` | `300000` | Time before control goes back to the session |
+| `SHARED_BROWSER_LOST_SESSION_MS` | `30000` | Time before a killed session is forgotten |
+
+## Limits
+
+- The token of the local port keeps out web pages and other Windows users, not programs of the same user.
+- The bridge takes the project from its working folder.
+- Dialogs of a page (`alert`, `confirm`) are accepted, and the session is told.
+
+## Check
+
+```sh
+npm run check
+npm test
+```
