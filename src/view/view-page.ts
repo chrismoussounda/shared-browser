@@ -38,12 +38,25 @@ export const VIEW_PAGE = `<!doctype html>
   const $ = (id) => document.getElementById(id);
   let current, mine = false, source, list = [];
   const note = (t) => { $("note").textContent = t };
-  const post = async (body) => {
-    if (!current) return;
-    const r = await fetch("/input", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ space: current, ...body }) }).catch(() => null);
+  const send = async (space, body) => {
+    const r = await fetch("/input", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ space, ...body }) }).catch(() => null);
     const a = r && await r.json().catch(() => ({}));
     note(!r ? "Le programme ne répond plus." : a.error ? a.error : "");
     refresh();
+  };
+  // One at a time, or fast typing arrives in the wrong order.
+  const waiting = [];
+  let sending = false;
+  const post = async (body) => {
+    if (!current) return;
+    if (body.do === "take" || body.do === "give") return send(current, body);
+    const last = waiting.at(-1);
+    if (body.do === "text" && last?.body.do === "text" && last.space === current) last.body.value += body.value;
+    else waiting.push({ space: current, body });
+    if (sending) return;
+    sending = true;
+    while (waiting.length) { const next = waiting.shift(); await send(next.space, next.body) }
+    sending = false;
   };
   const select = (id) => {
     current = id; source?.close(); $("screen").removeAttribute("src");

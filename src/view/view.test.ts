@@ -36,3 +36,16 @@ test("the user watches, takes control, clicks, and gives back", async () => {
   const journal = readFileSync(join(data, "journal.jsonl"), "utf8");
   assert.match(journal, /user-took-control[\s\S]*user-gave-back/);
 });
+
+test("taking control stops a call that is already running", async () => {
+  await endSessions();
+  await delay(300);
+  const s = await session();
+  await call(s, "act", { steps: [open("/")] });
+  const running = call(s, "act", { steps: [{ do: "wait_text", value: "Form" }, ...Array.from({ length: 20 }, () => open("/")), open("/login")] });
+  await delay(400);
+  const [space] = (await (await view("/spaces")).json()) as { id: string }[];
+  await view("/input", { method: "POST", body: JSON.stringify({ space: space.id, do: "take" }) });
+  assert.match(await running, /ERROR Step \d+ \(open\) failed: the user has taken control/);
+  assert.doesNotMatch(await call(s, "read"), /Signed in/);
+});

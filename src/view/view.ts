@@ -56,7 +56,11 @@ export class View {
     }
     if (!space.underUserControl) return "Prenez la main d'abord.";
     space.setUserControl(true);
-    if (input.do === "window") return void (await signInByHand(space));
+    if (input.do === "window") {
+      // Lasts as long as the user needs: the page must stay usable meanwhile.
+      void signInByHand(space).catch((error) => console.error("sign-in window", error));
+      return;
+    }
     const { page } = space;
     const at = async () => {
       const size = page.viewportSize()!;
