@@ -12,7 +12,10 @@ export function readFrame(frameIndex: number): string {
   let count = 0;
   const interactive =
     "a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[role=combobox],[contenteditable=true]";
-  const short = (text: string, max: number) => text.trim().replace(/\s+/g, " ").slice(0, max);
+  const short = (text: string, max: number) => {
+    const clean = text.trim().replace(/\s+/g, " ");
+    return clean.length > max ? `${clean.slice(0, max)}… (${clean.length - max} more characters)` : clean;
+  };
 
   const describe = (e: HTMLElement): string => {
     const ref = `${frameIndex}:${++count}`;
@@ -36,13 +39,15 @@ export function readFrame(frameIndex: number): string {
       if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|svg)$/.test(e.tagName) || e.inert || e.getAttribute("aria-hidden") === "true") continue;
       // Styled checkboxes and file inputs are often invisible but still the element to act on.
       const hiddenInput = e.tagName === "INPUT" && /^(checkbox|radio|file)$/.test((e as HTMLInputElement).type);
-      if (!hiddenInput && !(e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true)) continue;
+      // No box of its own, but its children have theirs.
+      const boxless = getComputedStyle(e).display === "contents";
+      if (!hiddenInput && !boxless && !(e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true)) continue;
       if (e.matches(interactive)) {
         out.push(describe(e));
         continue;
       }
       const own = [...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => (n as Text).data).join(" ");
-      if (own.trim()) out.push((/^H[1-6]$/.test(e.tagName) ? "#".repeat(Number(e.tagName[1])) + " " : "") + short(own, 300));
+      if (own.trim()) out.push((/^H[1-6]$/.test(e.tagName) ? "#".repeat(Number(e.tagName[1])) + " " : "") + short(own, 8000));
       if (e.shadowRoot) walk(e.shadowRoot);
       walk(e);
     }
@@ -53,7 +58,7 @@ export function readFrame(frameIndex: number): string {
     walk(modal);
     // Toasts sit outside the dialog and often say why something failed.
     for (const e of document.querySelectorAll<HTMLElement>("[role=alert],[role=status],[aria-live]"))
-      if (!modal.contains(e) && e.innerText.trim()) out.push(`${e.getAttribute("role") ?? "live"}: ${short(e.innerText, 200)}`);
+      if (!modal.contains(e) && e.innerText.trim()) out.push(`${e.getAttribute("role") ?? "live"}: ${short(e.innerText, 2000)}`);
   } else if (document.body) walk(document.body);
   return out.join("\n");
 }
@@ -82,6 +87,14 @@ export function fillRef([ref, value]: [string, string]): string {
     document.execCommand("insertText", false, value);
     return "ok";
   }
+  const input = e as HTMLInputElement;
+  if (/^(checkbox|radio)$/.test(input.type)) {
+    if (!/^(true|false)$/.test(value)) return 'fill a checkbox or radio with "true" or "false", or click it';
+    if (String(input.checked) !== value) input.click();
+    return String(input.checked) === value ? "ok" : "it did not change, click another choice";
+  }
+  if (input.type === "file") return "use upload for a file";
+  const before = input.value;
   let next = value;
   if (e.tagName === "SELECT") {
     const options = [...(e as HTMLSelectElement).options];
@@ -92,6 +105,13 @@ export function fillRef([ref, value]: [string, string]): string {
   const proto = e.tagName === "TEXTAREA" ? HTMLTextAreaElement : e.tagName === "SELECT" ? HTMLSelectElement : HTMLInputElement;
   // React overrides the setter on the element itself and ignores values set through it.
   Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(e, next);
+  // Chrome empties a date or number field given a wrong format, and says nothing.
+  if (/^(date|time|datetime-local|month|week|number|color|range)$/.test(input.type) && input.value !== next) {
+    const got = input.value;
+    Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(e, before);
+    const formats: Record<string, string> = { date: "2026-12-31", time: "14:30", "datetime-local": "2026-12-31T14:30", month: "2026-12", week: "2026-W53", number: "12.5", color: "#1f6f5c" };
+    return `this ${input.type} field refuses "${value}"${formats[input.type] ? `, write it like ${formats[input.type]}` : `, nearest value: ${got}`}`;
+  }
   e.dispatchEvent(new Event("input", { bubbles: true }));
   e.dispatchEvent(new Event("change", { bubbles: true }));
   return "ok";
@@ -125,7 +145,7 @@ export async function showEverything(): Promise<void> {
     await pause(90);
   }
   const images = [...document.images].filter((i) => !i.complete);
-  await Promise.race([Promise.all(images.map((i) => new Promise((r) => { i.onload = i.onerror = r; }))), pause(3000)]);
+  await Promise.race([Promise.all(images.map((i) => new Promise((r) => { i.addEventListener("load", r, { once: true }); i.addEventListener("error", r, { once: true }); }))), pause(3000)]);
   scrollTo({ top: 0, behavior: "instant" });
   await pause(100);
 }

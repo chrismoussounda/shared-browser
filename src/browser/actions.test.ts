@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { call, open, ref, session, site } from "../testing/harness.ts";
+import { call, data, open, ref, session, site } from "../testing/harness.ts";
 
 test("a page is read, filled and sent in few calls", async () => {
   const s = await session();
@@ -74,5 +75,33 @@ test("a tour pictures every page, with what shows on scroll", async () => {
   assert.ok(readFileSync(lines[0].match(/: (\S.*\.jpg)/)![1]).length > 1000);
   const late = await call(s, "tour", { urls: [`${site}/long`], sizes: ["390x844"] }).then(() => call(s, "evaluate", { code: "document.getElementById('late').style.background" }));
   assert.match(late, /rgb\(255, 0, 0\)|#f00/);
+  await s.close();
+});
+
+test("fields say when they refuse a value, and nothing visible is left out", async () => {
+  const s = await session();
+  const page = await call(s, "act", { steps: [open("/fields")] });
+  assert.match(page, /"When" = 2026-01-05/, "inside display: contents");
+  assert.match(page, /long END/, "a long text is not cut in silence");
+  assert.match(await call(s, "act", { steps: [{ do: "fill", ref: ref(page, "When"), value: "31/12/2026" }] }), /ERROR.*write it like 2026-12-31[\s\S]*= 2026-01-05/);
+  const ticked = await call(s, "act", { steps: [open("/fields")] });
+  assert.match(await call(s, "act", { steps: [{ do: "fill", ref: ref(ticked, "Terms"), value: "true" }] }), /"Terms" \(checked\)/);
+  writeFileSync(join(data, "photo.txt"), "x");
+  const fields = await call(s, "read");
+  assert.match(await call(s, "act", { steps: [{ do: "upload", ref: ref(fields, "Photo"), value: "photo.txt" }] }), /^photo\.txt$/m, "from the project folder");
+  await s.close();
+});
+
+test("wait_text sees past a hidden copy and into frames", async () => {
+  const s = await session();
+  assert.doesNotMatch(await call(s, "act", { steps: [open("/twice"), { do: "wait_text", value: "Dashboard" }, { do: "wait_text", value: "Pay here" }] }), /ERROR/);
+  await s.close();
+});
+
+test("a tour counts errors when the log is full and leaves the handlers of images alone", async () => {
+  const s = await session();
+  const lines = await call(s, "tour", { urls: [`${site}/noisy`, `${site}/noisy`, `${site}/image`], sizes: ["390x844"] });
+  assert.match(lines.split("\n")[1], /210 new error/);
+  assert.equal(await call(s, "evaluate", { code: "document.images[0].style.opacity" }), '"1"');
   await s.close();
 });

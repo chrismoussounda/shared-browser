@@ -50,3 +50,42 @@ test("Chrome stays up while another space is still saving its login", async () =
   await pool.shutdown();
   assert.equal(slow.context.browser()!.isConnected(), false);
 });
+
+test("a space at work is never the one closed to make room", async () => {
+  const busy = await pool.open(id("busy"), "a");
+  const release = Promise.withResolvers<void>();
+  const job = busy.run(() => release.promise);
+  busy["lastUsed"] = 0;
+  assert.equal(busy.idleMs, 0);
+  release.resolve();
+  await job;
+  await busy.run(async () => {});
+  await delay(20);
+  assert.ok(busy.idleMs > 0 && busy.idleMs < 5000);
+  await pool.close(busy, "test");
+});
+
+test("closing an old space leaves the newer one of the same name", async () => {
+  const old = await pool.open(id("same"), "a");
+  await pool.close(old, "test");
+  const newer = await pool.open(id("same"), "b");
+  await pool.close(old, "test");
+  assert.deepEqual(await pool.list(), [newer]);
+  await pool.close(newer, "test");
+});
+
+test("nothing opens for a session that has ended", async () => {
+  await pool.closeOwnedBy("gone");
+  await assert.rejects(pool.open(id("late"), "gone"), /has ended/);
+});
+
+test("a crashed tab is replaced and the session is told", async () => {
+  const space = await pool.open(id("crash"), "a");
+  const crashed = space.page;
+  await crashed.goto("chrome://crash").catch(() => {});
+  for (let i = 0; i < 50 && space.page === crashed; i++) await delay(100);
+  assert.notEqual(space.page, crashed);
+  assert.match(space.notes.join(), /crashed/);
+  assert.equal(await space.page.evaluate("1 + 1"), 2);
+  await pool.close(space, "test");
+});

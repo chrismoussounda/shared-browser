@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { paths } from "../common/config.ts";
+import { FROZEN, within } from "../common/within.ts";
 import { showEverything, waitForAnimations } from "./page-script.ts";
 import type { Space } from "./space.ts";
 
@@ -11,8 +12,8 @@ export interface Size {
 
 export async function takePicture(space: Space, fullPage = false): Promise<Buffer> {
   const { page } = space;
-  if (fullPage) await page.evaluate(showEverything).catch(() => {});
-  await page.evaluate(waitForAnimations, 1500).catch(() => {});
+  if (fullPage) await within(20_000, page.evaluate(showEverything), FROZEN).catch(() => {});
+  await within(5000, page.evaluate(waitForAnimations, 1500), FROZEN).catch(() => {});
   return page.screenshot({ type: "jpeg", quality: 70, fullPage });
 }
 
@@ -37,17 +38,18 @@ export async function tour(space: Space, urls: string[], sizes: Size[], folder: 
     for (const size of sizes) {
       await space.page.setViewportSize(size);
       for (const [i, url] of urls.entries()) {
-        const errors = space.logs.length;
+        if (space.underUserControl) return [...lines, "Stopped here: the user has taken control. The other pages were not pictured."];
+        const errors = space.logCount;
         try {
           const response = await space.page.goto(url, { waitUntil: "load", timeout: 20_000 });
           await space.page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
-          const wide = await space.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          const wide = await within(5000, space.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), FROZEN);
           const file = await keepPicture(await takePicture(space, true), folder, `${size.width}-${String(i + 1).padStart(2, "0")}-${nameOf(url)}`);
           const notes = [
             response && response.status() >= 400 ? `status ${response.status()}` : "",
             space.page.url() === url ? "" : `ended on ${space.page.url()}`,
             wide > 1 ? `${wide} px too wide` : "",
-            space.logs.length > errors ? `${space.logs.length - errors} new error(s), see logs` : "",
+            space.logCount > errors ? `${space.logCount - errors} new error(s), see logs` : "",
           ].filter(Boolean);
           lines.push(`${size.width} ${url}: ${file}${notes.length ? ` (${notes.join(", ")})` : ""}`);
         } catch (error) {

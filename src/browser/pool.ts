@@ -2,7 +2,7 @@ import { freemem } from "node:os";
 import { chromium, type Browser } from "playwright-core";
 import { config } from "../common/config.ts";
 import { record } from "../common/journal.ts";
-import { loadLogin, type LoginState } from "../logins/login-store.ts";
+import { forgetLogin, loadLogin, type LoginState } from "../logins/login-store.ts";
 import { Space, type SpaceId } from "./space.ts";
 
 const keyOf = (id: Pick<SpaceId, "project" | "name">) => `${id.project}\0${id.name}`;
@@ -15,11 +15,13 @@ export class Pool {
   private readonly stopping = new Set<Promise<void>>();
   private readonly spaces = new Map<string, Promise<Space>>();
   private readonly closing = new Map<string, Promise<void>>();
+  private readonly endedOwners = new Set<string>();
   private readonly timer = setInterval(() => void this.closeIdle(), 60_000).unref();
 
   async open(id: SpaceId, owner: string): Promise<Space> {
     const key = keyOf(id);
     await this.closing.get(key);
+    if (this.endedOwners.has(owner)) throw new PoolError("This session has ended.");
     let opening = this.spaces.get(key);
     if (!opening) {
       opening = this.create(id, owner);
@@ -42,7 +44,10 @@ export class Pool {
 
   async close(space: Space, why: string): Promise<void> {
     const key = keyOf(space.id);
-    if (!this.spaces.has(key)) return this.closing.get(key);
+    const registered = this.spaces.get(key);
+    const current = await registered?.catch(() => undefined);
+    // The name may already belong to a newer space.
+    if (current !== space || this.spaces.get(key) !== registered) return this.closing.get(key);
     this.spaces.delete(key);
     const done = space.close().finally(() => this.closing.delete(key));
     this.closing.set(key, done);
@@ -50,7 +55,14 @@ export class Pool {
     await done.finally(() => this.stopIfUnused());
   }
 
+  async forget(id: Pick<SpaceId, "project" | "name">): Promise<void> {
+    // A space that is closing writes its login one last time.
+    await this.closing.get(keyOf(id));
+    await forgetLogin(id.project, id.name);
+  }
+
   async closeOwnedBy(owner: string): Promise<void> {
+    this.endedOwners.add(owner);
     await Promise.all((await this.list()).filter((s) => s.owner === owner).map((s) => this.close(s, "session ended")));
   }
 
@@ -78,7 +90,7 @@ export class Pool {
     const freeMb = freemem() / 1024 / 1024;
     const full = this.spaces.size >= config.maxSpaces;
     if (!full && freeMb >= config.minFreeMemoryMb) return;
-    const idle = (await this.listReady()).filter((s) => Date.now() - s.lastUsed > 2 * 60_000 && !s.underUserControl).sort((a, b) => a.lastUsed - b.lastUsed)[0];
+    const idle = (await this.listReady()).filter((s) => s.idleMs > 2 * 60_000).sort((a, b) => b.idleMs - a.idleMs)[0];
     if (idle) return this.close(idle, full ? "too many spaces" : "low memory");
     if (full) throw new PoolError(`All ${config.maxSpaces} spaces are in use. Close one with close_space or try again later.`);
     throw new PoolError(`This PC has only ${Math.round(freeMb)} MB of free memory. Try again later.`);
@@ -93,7 +105,7 @@ export class Pool {
 
   private async closeIdle(): Promise<void> {
     for (const space of await this.listReady())
-      if (Date.now() - space.lastUsed > config.idleSpaceMs && !space.underUserControl) await this.close(space, "idle").catch((error) => console.error(error));
+      if (space.idleMs > config.idleSpaceMs) await this.close(space, "idle").catch((error) => console.error(error));
   }
 
   private launch(): Promise<Browser> {

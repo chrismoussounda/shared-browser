@@ -7,7 +7,7 @@ import { keepPicture, takePicture, tour } from "../browser/pictures.ts";
 import type { Pool } from "../browser/pool.ts";
 import type { Space } from "../browser/space.ts";
 import { record } from "../common/journal.ts";
-import { forgetLogin } from "../logins/login-store.ts";
+import { within } from "../common/within.ts";
 
 export interface Session {
   id: string;
@@ -44,7 +44,7 @@ export function createMcpServer(pool: Pool, session: Session): McpServer {
     "act",
     {
       description: `Run one or several steps in order, then return the page read again.
-Steps: open (value: address), click (ref), fill (ref, value: text or option of a list), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref, value: file path), wait_text (value), scroll (value: pixels), back, tab (value: number or "new"), close_tab, size (value: 390x844).`,
+Steps: open (value: address), click (ref), fill (ref, value: text, option of a list, or true/false for a checkbox), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref, value: file path, absolute or from the project folder), wait_text (value), scroll (value: pixels), back, tab (value: number or "new"), close_tab, size (value: 390x844).`,
       inputSchema: { space, steps: z.array(stepSchema).min(1).max(40) },
     },
     ({ space: name, steps }) => inSpace(name, async (s) => text(await act(s, steps)), true),
@@ -88,13 +88,13 @@ Steps: open (value: address), click (ref), fill (ref, value: text or option of a
 
   server.registerTool(
     "evaluate",
-    { description: "Run JavaScript in the page and return its result as JSON. Give an expression, or a function such as () => document.title.", inputSchema: { space, code: z.string() } },
+    { description: "Run JavaScript in the page and return its result as JSON. Give an expression, or a function such as () => document.title. Limited to 30 s.", inputSchema: { space, code: z.string() } },
     ({ space: name, code }) =>
       inSpace(name, async (s) => {
-        const value = await s.page.evaluate(async (source) => {
+        const value = await within(EVALUATE_LIMIT, s.page.evaluate(async (source) => {
           const result = (0, eval)(`(${source})`);
           return typeof result === "function" ? await result() : await result;
-        }, code);
+        }, code), `no result after ${EVALUATE_LIMIT / 1000} s`);
         return text((JSON.stringify(value, null, 1) ?? "undefined").slice(0, 20_000));
       }, true),
   );
@@ -123,7 +123,7 @@ Steps: open (value: address), click (ref), fill (ref, value: text or option of a
       if (found && found.owner !== session.id) return { isError: true, ...text("This space belongs to another session.") };
       if (found) await pool.close(found, "asked by the session");
       if (forget_login && name) {
-        await forgetLogin(session.project, name);
+        await pool.forget({ project: session.project, name });
         void record("login-forgotten", { project: session.project, space: name, session: session.id });
       }
       return text(found ? "Closed." : "It was not open.");
@@ -134,3 +134,4 @@ Steps: open (value: address), click (ref), fill (ref, value: text or option of a
 }
 
 const READ_ERROR_LIMIT = 9000;
+const EVALUATE_LIMIT = 30_000;

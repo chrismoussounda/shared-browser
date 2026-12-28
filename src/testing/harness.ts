@@ -39,6 +39,12 @@ const web = createServer((req, res) => {
   if (url.pathname === "/account") return token && Number(token) === valid ? html("<h1>My account</h1>", `refresh=${(valid = ++last)}; Path=/; HttpOnly; Max-Age=9999`) : html("<h1>Signed out</h1>");
   if (url.pathname === "/unsaved") return html("<h1>Draft</h1><input aria-label=Draft><script>addEventListener('beforeunload', (e) => e.preventDefault())</script>");
   if (url.pathname === "/long") return html(`<h1>Long</h1><div style="height:3000px"></div><p id="late" style="height:100px;width:100%;background:#fff"></p><script>new IntersectionObserver(([e]) => { if (e.isIntersecting) late.style.background = "#f00" }).observe(late)</script>`);
+  if (url.pathname === "/fields") return html(`<div style="display:contents"><label>When <input type="date" value="2026-01-05"></label></div><label><input type="checkbox"> Terms</label><label>Photo <input type="file" onchange="picked.textContent=this.files[0].name"></label><p id="picked"></p><p>${"long ".repeat(200)}END</p>`);
+  if (url.pathname === "/twice") return html(`<p hidden>Dashboard</p><p id="shown"></p><iframe srcdoc="<p>Pay here</p>"></iframe><script>setTimeout(() => { shown.textContent = "Dashboard" }, 300)</script>`);
+  if (url.pathname === "/noisy") return html(`<script>for (let i = 0; i < 210; i++) console.error("noise " + i)</script>`);
+  if (url.pathname === "/image") return html(`<img src="/slow.svg" style="opacity:0" onload="this.style.opacity=1">`);
+  if (url.pathname === "/slow.svg") return void setTimeout(() => res.writeHead(200, { "content-type": "image/svg+xml" }).end('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'), 1200);
+  if (url.pathname === "/frozen") return html("<h1>Frozen</h1><script>setTimeout(() => { for (;;); }, 300)</script>");
   if (url.pathname === "/wide") return html("<div style='width:900px'>Wide</div>");
   if (url.pathname === "/modal") return html("<button>Behind</button><p role=status>Card refused</p><dialog id=d><h2>Pay</h2><button>Confirm</button></dialog><script>d.showModal()</script>");
   if (url.pathname === "/slow") return void setTimeout(() => res.end("from the server"), 700);
