@@ -25,7 +25,7 @@ export const VIEW_PAGE = `<!doctype html>
   <input id="address" data-mine aria-label="Adresse" inputmode="url">
   <button id="window" data-mine title="Pour les sites qui refusent la connexion ici, comme Google">Ouvrir une vraie fenêtre</button>
 </div>
-<main><img id="screen" alt="" tabindex="0"></main>
+<main><p id="empty" hidden>Aucun espace ouvert. Il en apparaît un dès qu’une session ouvre une page.</p><img id="screen" alt="" tabindex="0"></main>
 <div class="bar">
   <input id="text" data-mine aria-label="Texte à écrire" placeholder="Texte à écrire dans la page">
   <button id="send" data-mine>Écrire</button>
@@ -56,10 +56,11 @@ export const VIEW_PAGE = `<!doctype html>
     if (!r?.ok) { note("Le programme ne répond plus."); return }
     list = await r.json();
     if (!list.some((s) => s.id === current)) select(list[0]?.id);
-    if (!list.length) note("Aucun espace ouvert. Il en apparaît un dès qu’une session ouvre une page.");
+    $("empty").hidden = list.length > 0;
     $("spaces").replaceChildren(...list.map((s) => {
       const b = document.createElement("button");
-      b.textContent = s.project + " · " + (s.kept ? s.name : "jetable");
+      const host = /^https?:/.test(s.url) ? new URL(s.url).host : "page vide";
+      b.textContent = s.project + " · " + (s.kept ? s.name : "jetable " + s.name.slice(1, 4)) + " · " + host;
       b.setAttribute("aria-pressed", s.id === current);
       b.onclick = () => { select(s.id); refresh() };
       return b;
