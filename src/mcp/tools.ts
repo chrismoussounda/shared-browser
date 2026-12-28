@@ -1,0 +1,123 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { act, read, stepSchema } from "../browser/actions.ts";
+import type { Pool } from "../browser/pool.ts";
+import type { Space } from "../browser/space.ts";
+import { paths } from "../common/config.ts";
+import { record } from "../common/journal.ts";
+import { forgetLogin } from "../logins/login-store.ts";
+
+export interface Session {
+  id: string;
+  project: string;
+}
+
+const INSTRUCTIONS = `One Chrome shared by every Claude session on this PC. Each session works in its own private spaces.
+- Without "space", you work in a throwaway space of your own.
+- With a name, such as "tenant", the space keeps its login by itself, encrypted, for the next sessions of this project. Only one session at a time can use it: take another name and another test account if it is busy.
+- Sign in with test or demo accounts only, never with a real personal account.
+- act runs several steps in one call and returns the page read again, so group the steps you already know (fill, fill, click). Refs come from the last read and change after each one.
+- The user can watch and take control. While they do, act is refused: wait and try again.`;
+
+const space = z.string().regex(/^[\w-]{1,40}$/).optional().describe("Name of a kept space; omit for a throwaway one");
+const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
+
+export function createMcpServer(pool: Pool, session: Session): McpServer {
+  const server = new McpServer({ name: "shared-browser", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+
+  const inSpace = async (name: string | undefined, job: (s: Space) => Promise<CallToolResult>, changes = false): Promise<CallToolResult> => {
+    try {
+      const target = await pool.open({ project: session.project, name: name ?? `(${session.id.slice(0, 8)})`, kept: name !== undefined }, session.id);
+      return await target.run(async () => {
+        if (changes && target.underUserControl) throw new Error("The user has taken control of this space. Wait, then try again.");
+        return job(target);
+      });
+    } catch (error) {
+      return { isError: true, ...text((error as Error).message.slice(0, READ_ERROR_LIMIT)) };
+    }
+  };
+
+  server.registerTool(
+    "act",
+    {
+      description: `Run one or several steps in order, then return the page read again.
+Steps: open (value: address), click (ref), fill (ref, value: text or option of a list), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref, value: file path), wait_text (value), scroll (value: pixels), back, tab (value: number or "new"), close_tab, size (value: 390x844).`,
+      inputSchema: { space, steps: z.array(stepSchema).min(1).max(40) },
+    },
+    ({ space: name, steps }) => inSpace(name, async (s) => text(await act(s, steps)), true),
+  );
+
+  server.registerTool(
+    "read",
+    { description: "Read the page: its text and the elements to act on, each with a ref.", inputSchema: { space, offset: z.number().int().min(0).optional() }, annotations: { readOnlyHint: true } },
+    ({ space: name, offset }) => inSpace(name, async (s) => text(await read(s, offset))),
+  );
+
+  server.registerTool(
+    "screenshot",
+    { description: "Picture of the page. With save, also writes it to a file and returns its path.", inputSchema: { space, full_page: z.boolean().optional(), save: z.boolean().optional() }, annotations: { readOnlyHint: true } },
+    ({ space: name, full_page, save }) =>
+      inSpace(name, async (s) => {
+        const picture = await s.page.screenshot({ type: "jpeg", quality: 70, fullPage: full_page });
+        const result: CallToolResult = { content: [{ type: "image", mimeType: "image/jpeg", data: picture.toString("base64") }] };
+        if (save) {
+          await mkdir(paths.files, { recursive: true });
+          const file = join(paths.files, `${basename(session.project)}-${Date.now()}.jpg`);
+          await writeFile(file, picture);
+          result.content.push({ type: "text", text: file });
+        }
+        return result;
+      }),
+  );
+
+  server.registerTool(
+    "evaluate",
+    { description: "Run JavaScript in the page and return its result as JSON. Give an expression, or a function such as () => document.title.", inputSchema: { space, code: z.string() } },
+    ({ space: name, code }) =>
+      inSpace(name, async (s) => {
+        const value = await s.page.evaluate(async (source) => {
+          const result = (0, eval)(`(${source})`);
+          return typeof result === "function" ? await result() : await result;
+        }, code);
+        return text((JSON.stringify(value, null, 1) ?? "undefined").slice(0, 20_000));
+      }, true),
+  );
+
+  server.registerTool(
+    "logs",
+    { description: "Console errors and warnings, page errors and failed network calls since the last time you asked.", inputSchema: { space } },
+    ({ space: name }) => inSpace(name, async (s) => text(s.logs.splice(0).join("\n") || "Nothing new.")),
+  );
+
+  server.registerTool(
+    "spaces",
+    { description: "The open spaces of this project, and which are yours.", annotations: { readOnlyHint: true } },
+    async () => {
+      const rows = (await pool.list()).filter((s) => s.id.project === session.project);
+      return text(rows.map((s) => `${s.id.name}: ${s.owner === session.id ? "yours" : "another session"}, ${s.id.kept ? "login kept" : "throwaway"}`).join("\n") || "None open.");
+    },
+  );
+
+  server.registerTool(
+    "close_space",
+    { description: "Close a space of yours. forget_login also deletes the saved login of that name.", inputSchema: { space, forget_login: z.boolean().optional() } },
+    async ({ space: name, forget_login }) => {
+      const wanted = name ?? `(${session.id.slice(0, 8)})`;
+      const found = (await pool.list()).find((s) => s.id.project === session.project && s.id.name === wanted);
+      if (found && found.owner !== session.id) return { isError: true, ...text("This space belongs to another session.") };
+      if (found) await pool.close(found, "asked by the session");
+      if (forget_login && name) {
+        await forgetLogin(session.project, name);
+        void record("login-forgotten", { project: session.project, space: name, session: session.id });
+      }
+      return text(found ? "Closed." : "It was not open.");
+    },
+  );
+
+  return server;
+}
+
+const READ_ERROR_LIMIT = 9000;
