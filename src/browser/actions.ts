@@ -52,7 +52,7 @@ async function settle(space: Space, action: () => Promise<unknown>): Promise<voi
   const before = new Set(space.pending);
   await action();
   await delay(30);
-  const end = Date.now() + 5000;
+  const end = Date.now() + 3000;
   while (Date.now() < end && [...space.pending].some((r) => !before.has(r))) await delay(20);
   await space.page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
   await space.page.evaluate(waitForQuiet, 1000).catch(() => {});

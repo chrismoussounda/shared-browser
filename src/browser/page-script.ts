@@ -33,7 +33,7 @@ export function readFrame(frameIndex: number): string {
 
   const walk = (root: Element | ShadowRoot) => {
     for (const e of root.children as Iterable<HTMLElement>) {
-      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|svg)$/.test(e.tagName)) continue;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|svg)$/.test(e.tagName) || e.inert || e.getAttribute("aria-hidden") === "true") continue;
       // Styled checkboxes and file inputs are often invisible but still the element to act on.
       const hiddenInput = e.tagName === "INPUT" && /^(checkbox|radio|file)$/.test((e as HTMLInputElement).type);
       if (!hiddenInput && !(e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true)) continue;
@@ -47,7 +47,14 @@ export function readFrame(frameIndex: number): string {
       walk(e);
     }
   };
-  if (document.body) walk(document.body);
+  const modal = [...document.querySelectorAll<HTMLElement>("dialog:modal,[aria-modal=true]")].filter((e) => e.checkVisibility()).at(-1);
+  if (modal) {
+    out.push("(A dialog is open: the page behind it is not listed)");
+    walk(modal);
+    // Toasts sit outside the dialog and often say why something failed.
+    for (const e of document.querySelectorAll<HTMLElement>("[role=alert],[role=status],[aria-live]"))
+      if (!modal.contains(e) && e.innerText.trim()) out.push(`${e.getAttribute("role") ?? "live"}: ${short(e.innerText, 200)}`);
+  } else if (document.body) walk(document.body);
   return out.join("\n");
 }
 
@@ -107,4 +114,23 @@ export function waitForQuiet(max: number): Promise<void> {
     }
     observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   });
+}
+
+/** Scrolls down at a human pace: images and sections that appear on scroll would stay empty in a full picture. */
+export async function showEverything(): Promise<void> {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const step = Math.round(innerHeight * 0.7);
+  for (let y = 0, n = 0; y < document.documentElement.scrollHeight && n < 60; y += step, n++) {
+    scrollTo({ top: y, behavior: "instant" });
+    await pause(90);
+  }
+  const images = [...document.images].filter((i) => !i.complete);
+  await Promise.race([Promise.all(images.map((i) => new Promise((r) => { i.onload = i.onerror = r; }))), pause(3000)]);
+  scrollTo({ top: 0, behavior: "instant" });
+  await pause(100);
+}
+
+export async function waitForAnimations(max: number): Promise<void> {
+  const running = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+  await Promise.race([Promise.allSettled(running.map((a) => a.finished)), new Promise((r) => setTimeout(r, max))]);
 }

@@ -127,7 +127,8 @@ export class Space {
   }
 
   private async answer(dialog: Dialog): Promise<void> {
-    this.dialogs.push(`${dialog.type()} "${dialog.message().slice(0, 200)}" was accepted`);
+    const what = dialog.type() === "beforeunload" ? "The page asked to confirm leaving it: accepted, unsaved input is lost" : `${dialog.type()} "${dialog.message().slice(0, 200)}" was accepted`;
+    this.dialogs.push(what);
     await dialog.accept(dialog.defaultValue()).catch(() => {});
   }
 
