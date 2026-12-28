@@ -12,6 +12,7 @@ export class PoolError extends Error {}
 
 export class Pool {
   private browser: Promise<Browser> | undefined;
+  private readonly stopping = new Set<Promise<void>>();
   private readonly spaces = new Map<string, Promise<Space>>();
   private readonly closing = new Map<string, Promise<void>>();
   private readonly timer = setInterval(() => void this.closeIdle(), 60_000).unref();
@@ -23,7 +24,10 @@ export class Pool {
     if (!opening) {
       opening = this.create(id, owner);
       this.spaces.set(key, opening);
-      opening.catch(() => this.spaces.delete(key));
+      opening.catch(() => {
+        this.spaces.delete(key);
+        this.stopIfUnused();
+      });
     }
     const space = await opening;
     if (space.owner !== owner)
@@ -43,8 +47,7 @@ export class Pool {
     const done = space.close().finally(() => this.closing.delete(key));
     this.closing.set(key, done);
     void record("space-closed", { project: space.id.project, space: space.id.name, session: space.owner, why });
-    await done;
-    if (this.spaces.size === 0) await this.stopBrowser();
+    await done.finally(() => this.stopIfUnused());
   }
 
   async closeOwnedBy(owner: string): Promise<void> {
@@ -54,7 +57,9 @@ export class Pool {
   async shutdown(): Promise<void> {
     clearInterval(this.timer);
     await Promise.all((await this.list()).map((s) => this.close(s, "server stopped")));
-    await this.stopBrowser();
+    await Promise.all(this.closing.values());
+    this.stopIfUnused();
+    await Promise.all(this.stopping);
   }
 
   private async create(id: SpaceId, owner: string): Promise<Space> {
@@ -92,25 +97,27 @@ export class Pool {
   }
 
   private launch(): Promise<Browser> {
-    this.browser ??= chromium.launch({ channel: "chrome", headless: true }).then(
-      (browser) => {
-        browser.on("disconnected", () => {
-          this.browser = undefined;
-          this.spaces.clear();
-        });
-        return browser;
-      },
-      (error) => {
-        this.browser = undefined;
-        throw error;
-      },
-    );
-    return this.browser;
+    if (this.browser) return this.browser;
+    const launched = chromium.launch({ channel: "chrome", headless: true });
+    this.browser = launched;
+    // A Chrome that ends late must not take away the spaces of the one that replaced it.
+    const ended = () => {
+      if (this.browser !== launched) return;
+      this.browser = undefined;
+      this.spaces.clear();
+    };
+    launched.then((browser) => browser.on("disconnected", ended), () => {
+      if (this.browser === launched) this.browser = undefined;
+    });
+    return launched;
   }
 
-  private async stopBrowser(): Promise<void> {
-    const browser = this.browser;
+  /** Not awaited by the caller: Chrome can take many seconds to end when the PC is short of memory. */
+  private stopIfUnused(): void {
+    if (!this.browser || this.spaces.size > 0 || this.closing.size > 0) return;
+    const stopped = this.browser.then((browser) => browser.close()).catch((error) => console.error("Chrome not stopped", error));
     this.browser = undefined;
-    await (await browser)?.close();
+    this.stopping.add(stopped);
+    void stopped.finally(() => this.stopping.delete(stopped));
   }
 }
