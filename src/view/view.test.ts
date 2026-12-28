@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright-core";
 import { base, call, data, endSessions, open, session, site, view } from "../testing/harness.ts";
 
 test("the local port refuses other pages and callers without the token", async () => {
@@ -11,6 +12,19 @@ test("the local port refuses other pages and callers without the token", async (
   assert.equal((await fetch(`${base}/enter?key=00`)).status, 401);
   assert.equal((await view("/spaces", { headers: { origin: "https://evil.example" } })).status, 403);
   assert.equal((await view("/spaces")).status, 200);
+});
+
+test("the link given to the user opens the view, even from another site", async () => {
+  const chrome = await chromium.launch({ channel: "chrome", headless: true });
+  try {
+    const page = await chrome.newPage();
+    await page.goto(site);
+    await page.evaluate((url) => { location.href = url; }, `${base.replace("127.0.0.1", "localhost")}/enter?key=${readFileSync(join(data, "token"), "utf8")}`);
+    await page.locator("#take").waitFor();
+    assert.equal(new URL(page.url()).pathname, "/");
+  } finally {
+    await chrome.close();
+  }
 });
 
 test("the user watches, takes control, clicks, and gives back", async () => {

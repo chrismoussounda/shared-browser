@@ -35,7 +35,10 @@ const server = createServer(async (req, res) => {
       return await sessions.handle(req, res);
     }
     if (url.pathname === "/enter" && sameToken(url.searchParams.get("key") ?? undefined, token)) {
-      res.writeHead(303, { location: "/", "set-cookie": `key=${token}; HttpOnly; SameSite=Strict; Path=/`, "referrer-policy": "no-referrer" }).end();
+      // Not a redirect: after a link opened by another app, Chrome leaves strict cookies out of it.
+      res
+        .writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "set-cookie": `key=${token}; HttpOnly; SameSite=Strict; Path=/`, "referrer-policy": "no-referrer" })
+        .end('<!doctype html><script>location.replace("/")</script>');
       return;
     }
     if (!sameToken(cookieToken(req), token)) return void res.writeHead(401, { "content-type": "text/plain; charset=utf-8" }).end("Ouvrez cette page avec : node src/open-view.ts");
