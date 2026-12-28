@@ -24,6 +24,10 @@ const web = createServer((req, res) => {
   const token = /refresh=(\d+)/.exec(req.headers.cookie ?? "")?.[1];
   if (url.pathname === "/login") return html("<h1>Signed in</h1>", `refresh=${(valid = ++last)}; Path=/; HttpOnly; Max-Age=9999`);
   if (url.pathname === "/account") return token && Number(token) === valid ? html("<h1>My account</h1>", `refresh=${(valid = ++last)}; Path=/; HttpOnly; Max-Age=9999`) : html("<h1>Signed out</h1>");
+  if (url.pathname === "/unsaved") return html("<h1>Draft</h1><input aria-label=Draft><script>addEventListener('beforeunload', (e) => e.preventDefault())</script>");
+  if (url.pathname === "/long") return html(`<h1>Long</h1><div style="height:3000px"></div><p id="late" style="height:100px;width:100%;background:#fff"></p><script>new IntersectionObserver(([e]) => { if (e.isIntersecting) late.style.background = "#f00" }).observe(late)</script>`);
+  if (url.pathname === "/wide") return html("<div style='width:900px'>Wide</div>");
+  if (url.pathname === "/modal") return html("<button>Behind</button><p role=status>Card refused</p><dialog id=d><h2>Pay</h2><button>Confirm</button></dialog><script>d.showModal()</script>");
   if (url.pathname === "/slow") return void setTimeout(() => res.end("from the server"), 700);
   if (url.pathname === "/file.csv") return res.writeHead(200, { "content-disposition": "attachment; filename=file.csv" }).end("a,b");
   html(`<title>Form</title><h1>Form</h1><form action="/login"><label>Name <input name="name"></label><select aria-label="City"><option value="bzv">Brazzaville<option value="pnr">Pointe-Noire</select><input type="password" aria-label="Secret" value="hunter2"><button>Send</button></form>
@@ -110,6 +114,38 @@ test("dialogs, downloads, tabs, logs, real clicks and pictures", async () => {
   assert.match(await call(s, "screenshot"), /image/);
   assert.equal(await call(s, "evaluate", { code: "() => 1 + 1" }), "2");
   assert.equal(await call(s, "evaluate", { code: "document.title" }), '"Form"');
+});
+
+test("a page that asks to confirm leaving does not stop the session", async () => {
+  const s = await session();
+  const page = await call(s, "act", { steps: [open("/unsaved")] });
+  await call(s, "act", { steps: [{ do: "type", ref: ref(page, "Draft"), value: "text" }] });
+  const next = await call(s, "act", { steps: [open("/")] });
+  assert.match(next, /# Form/);
+  assert.match(next, /confirm leaving/);
+  await s.close();
+});
+
+test("an open dialog hides the page behind it, not its messages", async () => {
+  const s = await session();
+  const page = await call(s, "act", { steps: [open("/modal")] });
+  assert.match(page, /"Confirm"/);
+  assert.match(page, /Card refused/);
+  assert.ok(!page.includes("Behind"));
+  await s.close();
+});
+
+test("a tour pictures every page, with what shows on scroll", async () => {
+  const s = await session();
+  const answer = await call(s, "tour", { urls: [`${site}/long`, `${site}/wide`, "http://127.0.0.1:9/"], sizes: ["390x844"] });
+  const lines = answer.split("\n");
+  assert.equal(lines.length, 3);
+  assert.match(lines[1], /too wide/);
+  assert.match(lines[2], /failed/);
+  assert.ok(readFileSync(lines[0].match(/: (\S.*\.jpg)/)![1]).length > 1000);
+  const late = await call(s, "tour", { urls: [`${site}/long`], sizes: ["390x844"] }).then(() => call(s, "evaluate", { code: "document.getElementById('late').style.background" }));
+  assert.match(late, /rgb\(255, 0, 0\)|#f00/);
+  await s.close();
 });
 
 test("a named login survives sessions, a one-use token and a server restart, encrypted", async () => {
