@@ -2,17 +2,21 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { localToken } from "./common/token.ts";
+import { patientFetch } from "./common/patient-fetch.ts";
 import { base, ensureServer } from "./ensure-server.ts";
 
 const stdio = new StdioServerTransport();
 let http: StreamableHTTPClientTransport;
 let hello: JSONRPCMessage | undefined;
+let greeted = false;
 let replaying = false;
 let reconnecting: Promise<void> | undefined;
+let broken = false;
 
 async function connect(): Promise<void> {
   await ensureServer();
   http = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    fetch: patientFetch,
     requestInit: { headers: { authorization: `Bearer ${localToken()}`, "x-project": encodeURIComponent(process.cwd().toLowerCase()) } },
   });
   http.onmessage = (message) => {
@@ -27,13 +31,16 @@ async function connect(): Promise<void> {
 }
 
 function reconnect(): Promise<void> {
+  broken = true;
   reconnecting ??= (async () => {
     await http.close().catch(() => {});
     await connect();
-    if (!hello) return;
-    replaying = true;
-    await http.send(hello);
-    await http.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    if (hello && greeted) {
+      replaying = true;
+      await http.send(hello);
+      await http.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    }
+    broken = false;
   })().finally(() => {
     reconnecting = undefined;
   });
@@ -41,18 +48,19 @@ function reconnect(): Promise<void> {
 }
 
 /** Only these are safe to send again: anything else may already have clicked something. */
-const neverArrived = (error: { code?: unknown; cause?: { code?: string } }) => error.code === 404 || error.cause?.code === "ECONNREFUSED";
+const neverArrived = (error: { code?: unknown }) => error.code === 404 || error.code === "ECONNREFUSED";
 
 stdio.onmessage = async (message) => {
   if ("method" in message && message.method === "initialize") hello = message;
   try {
-    await reconnecting;
+    if (broken) await reconnect();
     await http.send(message).catch(async (error) => {
       console.error(error.message);
       if (!neverArrived(error)) throw error;
       await reconnect();
       await http.send(message);
     });
+    if (message === hello) greeted = true;
   } catch (error) {
     if ("method" in message && "id" in message)
       await stdio.send({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: `Shared browser unreachable: ${(error as Error).message}` } });
