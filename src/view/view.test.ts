@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { base, call, data, endSessions, open, session, site, view } from "../testing/harness.ts";
+
+test("the local port refuses other pages and callers without the token", async () => {
+  assert.equal((await fetch(`${base}/spaces`)).status, 401);
+  assert.equal((await fetch(`${base}/mcp`, { method: "POST", body: "{}" })).status, 401);
+  assert.equal((await fetch(`${base}/enter?key=00`)).status, 401);
+  assert.equal((await view("/spaces", { headers: { origin: "https://evil.example" } })).status, 403);
+  assert.equal((await view("/spaces")).status, 200);
+});
+
+test("the user watches, takes control, clicks, and gives back", async () => {
+  await endSessions();
+  await delay(300);
+  const s = await session();
+  await call(s, "act", { steps: [open("/")] });
+  const [space] = (await (await view("/spaces")).json()) as { id: string }[];
+  const input = (body: object) => view("/input", { method: "POST", body: JSON.stringify({ space: space.id, ...body }) });
+  assert.equal((await input({ do: "click", x: 0.5, y: 0.5 })).status, 409);
+  await input({ do: "take" });
+  assert.match(await call(s, "act", { steps: [open("/")] }), /ERROR.*user has taken control/);
+  assert.match(await call(s, "read"), /# Form/);
+  assert.match(await call(s, "evaluate", { code: "1" }), /ERROR.*user has taken control/);
+  assert.equal((await input({ do: "open", value: `${site}/login` })).status, 200);
+  await delay(300);
+  assert.match(await call(s, "read"), /Signed in/);
+  const stream = await view(`/stream?space=${space.id}`);
+  const first = await stream.body!.getReader().read();
+  assert.match(Buffer.from(first.value!).toString(), /^data: \/9j\//);
+  await input({ do: "give" });
+  assert.match(await call(s, "act", { steps: [open("/")] }), /# Form/);
+  const journal = readFileSync(join(data, "journal.jsonl"), "utf8");
+  assert.match(journal, /user-took-control[\s\S]*user-gave-back/);
+});
