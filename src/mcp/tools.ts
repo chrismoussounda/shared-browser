@@ -1,12 +1,11 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { act, read, stepSchema } from "../browser/actions.ts";
+import { keepPicture, takePicture, tour } from "../browser/pictures.ts";
 import type { Pool } from "../browser/pool.ts";
 import type { Space } from "../browser/space.ts";
-import { paths } from "../common/config.ts";
 import { record } from "../common/journal.ts";
 import { forgetLogin } from "../logins/login-store.ts";
 
@@ -19,6 +18,7 @@ const INSTRUCTIONS = `One Chrome shared by every Claude session on this PC. Each
 - Without "space", you work in a throwaway space of your own.
 - With a name, such as "tenant", the space keeps its login by itself, encrypted, for the next sessions of this project. Only one session at a time can use it: take another name and another test account if it is busy.
 - Sign in with test or demo accounts only, never with a real personal account.
+- tour takes pictures of many pages at phone and desktop size in one call.
 - act runs several steps in one call and returns the page read again, so group the steps you already know (fill, fill, click). Refs come from the last read and change after each one.
 - The user can watch and take control. While they do, act is refused: wait and try again.`;
 
@@ -61,16 +61,29 @@ Steps: open (value: address), click (ref), fill (ref, value: text or option of a
     { description: "Picture of the page. With save, also writes it to a file and returns its path.", inputSchema: { space, full_page: z.boolean().optional(), save: z.boolean().optional() }, annotations: { readOnlyHint: true } },
     ({ space: name, full_page, save }) =>
       inSpace(name, async (s) => {
-        const picture = await s.page.screenshot({ type: "jpeg", quality: 70, fullPage: full_page });
+        const picture = await takePicture(s, full_page);
         const result: CallToolResult = { content: [{ type: "image", mimeType: "image/jpeg", data: picture.toString("base64") }] };
-        if (save) {
-          await mkdir(paths.files, { recursive: true });
-          const file = join(paths.files, `${basename(session.project)}-${Date.now()}.jpg`);
-          await writeFile(file, picture);
-          result.content.push({ type: "text", text: file });
-        }
+        if (save) result.content.push({ type: "text", text: await keepPicture(picture, basename(session.project), String(Date.now())) });
         return result;
       }),
+  );
+
+  server.registerTool(
+    "tour",
+    {
+      description: "Full pictures of several pages in several sizes, saved to files, in one call. Tells which pages failed, moved, are wider than the screen or logged errors. Read the files you want to look at.",
+      inputSchema: {
+        space,
+        urls: z.array(z.url({ protocol: /^https?$/ })).min(1).max(20),
+        sizes: z.array(z.string().regex(/^\d{3,4}x\d{3,4}$/)).min(1).max(3).default(["390x844", "1280x800"]),
+      },
+    },
+    ({ space: name, urls, sizes }) =>
+      inSpace(name, async (s) => {
+        const parsed = sizes.map((size) => size.split("x").map(Number)).map(([width, height]) => ({ width, height }));
+        const folder = `${basename(session.project)}-tour-${Date.now()}`;
+        return text((await tour(s, urls, parsed, folder)).join("\n"));
+      }, true),
   );
 
   server.registerTool(
