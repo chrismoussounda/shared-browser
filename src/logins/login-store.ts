@@ -30,5 +30,7 @@ export async function saveLogin(project: string, space: string, state: LoginStat
 }
 
 export async function forgetLogin(project: string, space: string): Promise<void> {
-  await rm(fileOf(project, space), { force: true });
+  const file = fileOf(project, space);
+  // A server killed while saving leaves the second one.
+  await Promise.all([file, `${file}.new`].map((path) => rm(path, { force: true })));
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,10 +18,12 @@ test("a named login survives sessions, a one-use token and a server restart, enc
   await delay(1200);
   await restartServer();
   assert.match(await call(s, "act", { space: "tenant", steps: [open("/account")] }), /My account/, "the same session goes on after a restart");
-  const files = readdirSync(join(data, "logins"));
+  const files = readdirSync(join(data, "logins")).filter((name) => !name.endsWith(".new"));
   assert.equal(files.length, 1);
   assert.ok(!readFileSync(join(data, "logins", files[0])).includes("refresh"));
-  assert.match(await call(s, "close_space", { space: "tenant", forget_login: true }), /Closed/);
+  assert.match(await call(s, "close_space", { space: "tenant" }), /Closed/);
+  writeFileSync(join(data, "logins", `${files[0]}.new`), "left by a killed server");
+  await call(s, "close_space", { space: "tenant", forget_login: true });
   assert.equal(readdirSync(join(data, "logins")).length, 0);
   assert.match(await call(s, "act", { space: "tenant", steps: [open("/account")] }), /Signed out/);
   await call(s, "close_space", { space: "tenant" });
