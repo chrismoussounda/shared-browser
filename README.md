@@ -7,6 +7,8 @@ One Chrome for every Claude Code session on a Windows PC, driven over MCP. Each 
 - `src/bridge.ts` is the MCP server Claude Code starts for each session. It starts the shared server when needed, carries messages to it, and connects again by itself after a restart.
 - `src/server.ts` listens on `127.0.0.1:8951`. It holds the browser, the spaces, the MCP sessions and the page where the user watches.
 - A space without a name is thrown away with its session. A named space keeps its login: saved after each network call, encrypted with a key Windows ties to the user account, and restored next time in the same project.
+- A page is read once its calls, changes and fade-ins are over, within 5 s. After that, the calls still running are named.
+- Full pictures put bars held at the bottom of the screen at the end of the page, unroll a block that scrolls in place of the page, and come in parts of 2000 px.
 - `tour` pictures many pages at phone and desktop size in one call. Full pictures first scroll through the page, so sections that appear on scroll are not empty.
 - One session at a time can use a space. When the session ends, even killed, its spaces close and are free again.
 - Chrome closes in the background when no space is open. Idle spaces close after 30 minutes, or sooner when memory is short.
@@ -39,6 +41,7 @@ The page shows every open space live. **Prendre la main** pauses the session and
 | `SHARED_BROWSER_IDLE_MS` | `1800000` | Time before an unused space closes |
 | `SHARED_BROWSER_USER_CONTROL_MS` | `300000` | Time before control goes back to the session |
 | `SHARED_BROWSER_LOST_SESSION_MS` | `30000` | Time before a killed session is forgotten |
+| `SHARED_BROWSER_WAIT_TEXT_MS` | `15000` | Time `wait_text` waits before it fails |
 
 ## Limits
 

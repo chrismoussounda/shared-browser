@@ -72,7 +72,7 @@ test("a tour pictures every page, with what shows on scroll", async () => {
   assert.equal(lines.length, 3);
   assert.match(lines[1], /too wide/);
   assert.match(lines[2], /failed/);
-  assert.ok(readFileSync(lines[0].match(/: (\S.*\.jpg)/)![1]).length > 1000);
+  assert.ok(readFileSync(lines[0].match(/: (\S.*?\.jpg)/)![1]).length > 1000);
   const late = await call(s, "tour", { urls: [`${site}/long`], sizes: ["390x844"] }).then(() => call(s, "evaluate", { code: "document.getElementById('late').style.background" }));
   assert.match(late, /rgb\(255, 0, 0\)|#f00/);
   await s.close();

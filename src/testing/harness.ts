@@ -22,7 +22,7 @@ async function freePort(): Promise<number> {
 
 export const data = mkdtempSync(join(tmpdir(), "shared-browser-test-"));
 const port = await freePort();
-const env = { ...process.env, SHARED_BROWSER_PORT: String(port), SHARED_BROWSER_DATA: data, SHARED_BROWSER_MAX_SPACES: "3", SHARED_BROWSER_MIN_FREE_MB: "150", SHARED_BROWSER_LOST_SESSION_MS: "1500" } as Record<string, string>;
+const env = { ...process.env, SHARED_BROWSER_PORT: String(port), SHARED_BROWSER_DATA: data, SHARED_BROWSER_MAX_SPACES: "3", SHARED_BROWSER_MIN_FREE_MB: "150", SHARED_BROWSER_LOST_SESSION_MS: "1500", SHARED_BROWSER_WAIT_TEXT_MS: "7000" } as Record<string, string>;
 export const base = `http://127.0.0.1:${port}`;
 const clients: Client[] = [];
 let server: ChildProcess;
@@ -47,6 +47,25 @@ const web = createServer((req, res) => {
   if (url.pathname === "/frozen") return html("<h1>Frozen</h1><script>setTimeout(() => { for (;;); }, 300)</script>");
   if (url.pathname === "/wide") return html("<div style='width:900px'>Wide</div>");
   if (url.pathname === "/modal") return html("<button>Behind</button><p role=status>Card refused</p><dialog id=d><h2>Pay</h2><button>Confirm</button></dialog><script>d.showModal()</script>");
+  if (url.pathname === "/fading") return html(`<style>@keyframes in { from { opacity: 0 } } li { animation: in .5s .4s backwards }</style><nav>To do</nav><ul id="list"></ul><section style="margin-top:2000px;opacity:0">Below the fold</section><div style="opacity:0;position:fixed;top:100px">Closed menu</div><div style="opacity:0;position:fixed;top:100%"><p>Closed drawer</p></div>
+    <script>setTimeout(() => fetch("/slow").then((r) => r.text()).then((t) => fetch("/slow")).then(() => { list.innerHTML = "<li>Most viewed</li><li>Your week</li>" }), 50)</script>`);
+  if (url.pathname === "/poll") return html(`<h1>Poll</h1><script>const poll = () => fetch("/never?" + Math.random()).then(poll); poll()</script>`);
+  if (url.pathname === "/never") return;
+  if (url.pathname === "/rows") return html(`<table><tr tabindex="0" onclick="picked.textContent='first row'"><td>Visit A</td><td>Confirmed</td></tr><tr style="cursor:pointer" aria-label="Open B" onclick="picked.textContent='second row'"><td>Visit B</td><td><button onclick="event.stopPropagation();picked.textContent='menu'">Menu B</button></td></tr></table>
+    <button aria-label="Notifications">5 new</button><label style="cursor:pointer"><input type="checkbox"> Rules</label><p id="picked"></p>`);
+  if (url.pathname === "/bars") return html(`<body style="margin:0"><div style="height:1800px;background:#fff"></div><nav style="position:fixed;bottom:0;left:0;right:0;height:60px;background:#f00"></nav>`);
+  if (url.pathname === "/shell") return html(`<body style="margin:0"><div style="display:flex;height:100vh"><aside style="width:100px;overflow-y:auto"><button>Menu</button><div style="height:3000px"></div></aside><main style="flex:1;overflow-y:auto"><div style="height:4900px"></div><div style="height:100px;background:#00f">End</div></main></div>`);
+  if (url.pathname === "/panel") return html(`<div role="tabpanel" tabindex="0"><p>${"word ".repeat(300)}LAST</p></div><div tabindex="0"><p style="cursor:pointer">Row one</p><p style="cursor:pointer">Row two</p></div>`);
+  if (url.pathname === "/box") return html(`<body style="margin:0"><main style="height:600px;overflow-y:auto"><div style="height:5000px">Rows</div></main>`);
+  if (url.pathname === "/parts") return html(`<dialog id="d"><span style="display:contents">Saved</span><x-form></x-form></dialog><script>d.showModal(); document.querySelector("x-form").attachShadow({ mode: "open" }).innerHTML = "<p>Accepted</p>"</script>`);
+  if (url.pathname === "/redirect") return html(`<script>setTimeout(() => { location.href = "/late" }, 60)</script>`);
+  if (url.pathname === "/late") return html(`<p id="p"></p><script>setTimeout(() => { p.textContent = "Drawn later" }, 100)</script>`);
+  if (url.pathname === "/stream") return html(`<p id="p"></p><script>fetch("/words").then(async (r) => { for await (const w of r.body.pipeThrough(new TextDecoderStream())) p.textContent += w; p.textContent += "END" })</script>`);
+  if (url.pathname === "/words") {
+    res.writeHead(200, { "content-type": "text/event-stream" }).write("one ");
+    return void setTimeout(() => res.end("two "), 900);
+  }
+  if (url.pathname === "/photos") return html(`<button onclick="const i=document.createElement('input');i.type='file';i.multiple=true;i.onchange=()=>names.textContent=[...i.files].map(f=>f.name).join('+');i.click()">Add photos</button><p id="names"></p>`);
   if (url.pathname === "/slow") return void setTimeout(() => res.end("from the server"), 700);
   if (url.pathname === "/file.csv") return res.writeHead(200, { "content-disposition": "attachment; filename=file.csv" }).end("a,b");
   html(`<title>Form</title><h1>Form</h1><form action="/login"><label>Name <input name="name"></label><select aria-label="City"><option value="bzv">Brazzaville<option value="pnr">Pointe-Noire</select><input type="password" aria-label="Secret" value="hunter2"><button>Send</button></form>

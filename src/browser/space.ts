@@ -18,6 +18,18 @@ const LOG_LIMIT = 200;
 const SAVE_DELAY = 400;
 const CLOSE_LIMIT = 10_000;
 
+/** Method and address, without what changes from one call to the next. */
+export const callOf = (request: Request) => `${request.method()} ${request.url().split("?")[0]}`;
+
+/** Requests of a service worker have no frame: Playwright throws. */
+function pageOf(request: Request): Page | undefined {
+  try {
+    return request.frame().page();
+  } catch {
+    return undefined;
+  }
+}
+
 export class Space {
   readonly id: SpaceId;
   readonly owner: string;
@@ -27,6 +39,10 @@ export class Space {
   /** Told to the session with its next read. */
   readonly notes: string[] = [];
   readonly pending = new Set<Request>();
+  /** Calls no longer waited for, such as long polls: each stays here until one like it ends. */
+  readonly endless = new Set<string>();
+  /** The last step put the mouse on what to scroll. */
+  hovering = false;
   readonly downloading = new Set<Promise<unknown>>();
   page!: Page;
   /** Lines ever logged: `logs` itself is cut. */
@@ -47,7 +63,7 @@ export class Space {
     context.setDefaultTimeout(10_000);
     context.on("page", (page) => this.adopt(page));
     context.on("request", (request) => {
-      if (/^(xhr|fetch|document)$/.test(request.resourceType())) this.pending.add(request);
+      if (/^(xhr|fetch|document|script)$/.test(request.resourceType())) this.pending.add(request);
     });
     context.on("requestfinished", (request) => this.settled(request));
     context.on("requestfailed", (request) => {
@@ -116,6 +132,7 @@ export class Space {
   private adopt(page: Page): void {
     this.page = page;
     page.on("close", () => {
+      for (const request of this.pending) if (pageOf(request) === page) this.pending.delete(request);
       const last = this.context.pages().at(-1);
       if (this.page === page && last) this.page = last;
     });
@@ -143,6 +160,7 @@ export class Space {
 
   private settled(request: Request): void {
     this.pending.delete(request);
+    this.endless.delete(callOf(request));
     // A site can replace its refresh token on any call, so save soon after each one.
     if (this.id.kept && !this.closed) this.saveTimer ??= setTimeout(() => void this.saveNow().catch((error) => console.error("login not saved", error)), SAVE_DELAY);
   }

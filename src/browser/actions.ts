@@ -1,14 +1,16 @@
 import { resolve } from "node:path";
 import type { Frame } from "playwright-core";
 import { z } from "zod";
+import { config } from "../common/config.ts";
 import { FROZEN, within } from "../common/within.ts";
-import { clickRef, fillRef, readFrame, waitForQuiet } from "./page-script.ts";
+import { canRead, clickRef, fillRef, readFrame, waitForQuiet } from "./page-script.ts";
 import type { Space } from "./space.ts";
+import { delay, stillLoading, waitForStable } from "./stable.ts";
 
 export const stepSchema = z.object({
   do: z.enum(["open", "click", "real_click", "fill", "type", "press", "hover", "upload", "wait_text", "scroll", "back", "tab", "close_tab", "size"]),
   ref: z.string().optional().describe("Element ref from the last read, such as 0:12"),
-  value: z.string().optional().describe("Address, text, key, file path, tab number, pixels, or WIDTHxHEIGHT, depending on the step"),
+  value: z.string().optional().describe("Address, text, key, file path (several separated by |), tab number, pixels, or WIDTHxHEIGHT, depending on the step"),
 });
 export type Step = z.infer<typeof stepSchema>;
 
@@ -35,7 +37,7 @@ export async function read(space: Space, offset = 0): Promise<string> {
   const pages = space.context.pages();
   const head = [`${await within(ANSWER_LIMIT, page.title(), FROZEN).catch(() => "")} | ${page.url()}`];
   if (pages.length > 1) head.push(`Tab ${pages.indexOf(page) + 1} of ${pages.length}`);
-  head.push(...space.notes.splice(0), ...space.files.splice(0).map((file) => `Downloaded: ${file}`));
+  head.push(...stillLoading(space), ...space.notes.splice(0), ...space.files.splice(0).map((file) => `Downloaded: ${file}`));
   const cut = text.slice(offset, offset + READ_LIMIT);
   const rest = text.length - offset - cut.length;
   return [...head, cut, ...(rest > 0 ? [`[${rest} more characters, read again with offset ${offset + cut.length}]`] : [])].join("\n");
@@ -60,8 +62,6 @@ function expectOk(result: string): void {
   if (result !== "ok") throw new Error(result);
 }
 
-const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
 /** Runs an action, then waits for the calls it started and for the page to stop moving. */
 async function settle(space: Space, action: () => Promise<unknown>): Promise<void> {
   const before = new Set(space.pending);
@@ -70,7 +70,7 @@ async function settle(space: Space, action: () => Promise<unknown>): Promise<voi
   const end = Date.now() + 3000;
   while (Date.now() < end && [...space.pending].some((r) => !before.has(r))) await delay(20);
   await space.page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
-  await within(3000, space.page.evaluate(waitForQuiet, 1000), FROZEN).catch(() => {});
+  await within(3000, space.page.evaluate(waitForQuiet, [60, 1000] as [number, number]), FROZEN).catch(() => {});
   if (space.downloading.size > 0) await Promise.race([Promise.all(space.downloading), delay(10_000)]);
 }
 
@@ -81,11 +81,13 @@ function need(step: Step, field: "ref" | "value"): string {
 }
 
 async function waitForText(space: Space, text: string): Promise<void> {
-  for (const end = Date.now() + 15_000; Date.now() < end; await delay(150)) {
-    const found = await Promise.all(space.page.frames().map((f) => within(3000, f.getByText(text).filter({ visible: true }).count(), FROZEN).catch(() => 0)));
-    if (found.some(Boolean)) return;
+  let hidden = false;
+  for (const end = Date.now() + config.waitTextMs; Date.now() < end; await delay(150)) {
+    const found = await Promise.all(space.page.frames().map((f) => within(3000, f.getByText(text).evaluateAll(canRead), FROZEN).catch(() => "absent")));
+    if (found.includes("readable")) return;
+    hidden = found.includes("hidden");
   }
-  throw new Error(`"${text}" did not appear in 15 s`);
+  throw new Error(`"${text}" ${hidden ? "is in the page but hidden, or behind the open dialog, after" : "did not appear in"} ${config.waitTextMs / 1000} s`);
 }
 
 async function perform(space: Space, step: Step): Promise<void> {
@@ -130,12 +132,23 @@ async function perform(space: Space, step: Step): Promise<void> {
       return settle(space, () => page.keyboard.press(need(step, "value")));
     case "upload": {
       const target = await element(space, need(step, "ref"));
-      return settle(space, () => target.setInputFiles(resolve(space.id.project, need(step, "value"))));
+      const files = need(step, "value").split("|").map((file) => resolve(space.id.project, file.trim()));
+      if (await within(ANSWER_LIMIT, target.evaluate((e) => e instanceof HTMLInputElement && e.type === "file"), FROZEN)) return settle(space, () => target.setInputFiles(files));
+      return settle(space, async () => {
+        const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), target.click({ timeout: 4000 })]);
+        await chooser.setFiles(files);
+      });
     }
     case "wait_text":
       return waitForText(space, need(step, "value"));
     case "scroll":
-      return settle(space, () => page.mouse.wheel(0, Number(step.value ?? 600)));
+      return settle(space, async () => {
+        // The wheel moves what is under the mouse, which starts in the corner, often over a menu.
+        const { width, height } = page.viewportSize()!;
+        if (step.ref) await (await element(space, step.ref)).hover({ timeout: 4000 });
+        else if (!space.hovering) await page.mouse.move(width / 2, height / 2);
+        await page.mouse.wheel(0, Number(step.value ?? 600));
+      });
     case "back":
       return settle(space, () => page.goBack({ waitUntil: "domcontentloaded" }));
     case "tab": {
@@ -161,10 +174,12 @@ export async function act(space: Space, steps: Step[]): Promise<string> {
     try {
       if (space.underUserControl) throw new Error("the user has taken control, wait and read the page again");
       await perform(space, step);
+      space.hovering = step.do === "hover" || (step.do === "scroll" && (space.hovering || step.ref !== undefined));
     } catch (error) {
       const why = (error as Error).message.split("\n")[0];
       throw new Error(`Step ${i + 1} (${step.do}) failed: ${why}. ${i} step(s) before it were done.\n\n${await read(space).catch((e: Error) => e.message.split("\n")[0])}`);
     }
   }
+  await waitForStable(space);
   return read(space);
 }
