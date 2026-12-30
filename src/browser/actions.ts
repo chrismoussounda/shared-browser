@@ -8,7 +8,7 @@ import type { Space } from "./space.ts";
 import { delay, stillLoading, waitForStable } from "./stable.ts";
 
 export const stepSchema = z.object({
-  do: z.enum(["open", "click", "real_click", "fill", "type", "press", "hover", "upload", "wait_text", "scroll", "back", "tab", "close_tab", "size"]),
+  do: z.enum(["open", "click", "real_click", "fill", "type", "press", "hover", "upload", "wait_text", "scroll", "back", "tab", "close_tab", "size", "refuse_next", "answer_next"]),
   ref: z.string().optional().describe("Element ref from the last read, such as 0:12"),
   value: z.string().optional().describe("Address, text, key, file path (several separated by |), tab number, pixels, or WIDTHxHEIGHT, depending on the step"),
 });
@@ -62,7 +62,6 @@ function expectOk(result: string): void {
   if (result !== "ok") throw new Error(result);
 }
 
-/** Runs an action, then waits for the calls it started and for the page to stop moving. */
 async function settle(space: Space, action: () => Promise<unknown>): Promise<void> {
   const before = new Set(space.pending);
   await action();
@@ -90,13 +89,28 @@ async function waitForText(space: Space, text: string): Promise<void> {
   throw new Error(`"${text}" ${hidden ? "is in the page but hidden, or behind the open dialog, after" : "did not appear in"} ${config.waitTextMs / 1000} s`);
 }
 
-async function perform(space: Space, step: Step): Promise<void> {
+async function leave(space: Space, go: () => Promise<unknown>): Promise<void> {
+  const before = space.staysAsked;
+  const stays = () => space.staysAsked > before;
+  let over = false;
+  const gone = go()
+    .catch((error: Error) => {
+      if (!stays()) throw error;
+    })
+    .finally(() => {
+      over = true;
+    });
+  while (!over && !stays()) await Promise.race([gone, delay(50)]);
+  if (!stays()) await gone;
+}
+
+async function perform(space: Space, step: Step, folder: string): Promise<void> {
   const { page } = space;
   switch (step.do) {
     case "open": {
       const url = new URL(need(step, "value"));
       if (!/^https?:$/.test(url.protocol) && url.href !== "about:blank") throw new Error("only http and https addresses can be opened");
-      return settle(space, () => page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30_000 }));
+      return settle(space, () => leave(space, () => page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30_000 })));
     }
     case "click": {
       const ref = need(step, "ref");
@@ -111,7 +125,7 @@ async function perform(space: Space, step: Step): Promise<void> {
     }
     case "real_click": {
       const target = await element(space, need(step, "ref"));
-      return settle(space, () => target.click({ timeout: 4000 }));
+      return settle(space, () => leave(space, () => target.click({ timeout: 4000 })));
     }
     case "hover": {
       const target = await element(space, need(step, "ref"));
@@ -132,7 +146,7 @@ async function perform(space: Space, step: Step): Promise<void> {
       return settle(space, () => page.keyboard.press(need(step, "value")));
     case "upload": {
       const target = await element(space, need(step, "ref"));
-      const files = need(step, "value").split("|").map((file) => resolve(space.id.project, file.trim()));
+      const files = need(step, "value").split("|").map((file) => resolve(folder, file.trim()));
       if (await within(ANSWER_LIMIT, target.evaluate((e) => e instanceof HTMLInputElement && e.type === "file"), FROZEN)) return settle(space, () => target.setInputFiles(files));
       return settle(space, async () => {
         const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), target.click({ timeout: 4000 })]);
@@ -150,7 +164,7 @@ async function perform(space: Space, step: Step): Promise<void> {
         await page.mouse.wheel(0, Number(step.value ?? 600));
       });
     case "back":
-      return settle(space, () => page.goBack({ waitUntil: "domcontentloaded" }));
+      return settle(space, () => leave(space, () => page.goBack({ waitUntil: "domcontentloaded" })));
     case "tab": {
       const wanted = need(step, "value");
       const next = wanted === "new" ? await space.context.newPage() : space.context.pages()[Number(wanted) - 1];
@@ -166,14 +180,21 @@ async function perform(space: Space, step: Step): Promise<void> {
       if (!width || !height) throw new Error("give the size as WIDTHxHEIGHT");
       return settle(space, () => page.setViewportSize({ width, height }));
     }
+    case "refuse_next":
+      space.answers.push({ refuse: true });
+      return;
+    case "answer_next":
+      space.answers.push({ text: need(step, "value") });
+      return;
   }
 }
 
-export async function act(space: Space, steps: Step[]): Promise<string> {
+export async function act(space: Space, steps: Step[], folder: string): Promise<string> {
+  space.answers.length = 0;
   for (const [i, step] of steps.entries()) {
     try {
       if (space.underUserControl) throw new Error("the user has taken control, wait and read the page again");
-      await perform(space, step);
+      await perform(space, step, folder);
       space.hovering = step.do === "hover" || (step.do === "scroll" && (space.hovering || step.ref !== undefined));
     } catch (error) {
       const why = (error as Error).message.split("\n")[0];
@@ -181,5 +202,7 @@ export async function act(space: Space, steps: Step[]): Promise<string> {
     }
   }
   await waitForStable(space);
+  const unused = space.answers.length;
+  if (unused > 0) space.notes.push(`${unused} refuse_next or answer_next not used yet: kept until the next act, in case the page asks late`);
   return read(space);
 }

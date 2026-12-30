@@ -10,6 +10,8 @@ One Chrome for every Claude Code session on a Windows PC, driven over MCP. Each 
 - A page is read once its calls, changes and fade-ins are over, within 5 s. After that, the calls still running are named.
 - Full pictures put bars held at the bottom of the screen at the end of the page, unroll a block that scrolls in place of the page, and come in parts of 2000 px.
 - `tour` pictures many pages at phone and desktop size in one call. Full pictures first scroll through the page, so sections that appear on scroll are not empty.
+- A project is the git repository around the working folder of the session, worktrees included, or that folder itself when there is none.
+- Questions of a page (`alert`, `confirm`, `prompt`, leaving with unsaved input) are accepted, and the session is told. `refuse_next` and `answer_next` refuse or answer the next one.
 - One session at a time can use a space. When the session ends, even killed, its spaces close and are free again.
 - Chrome closes in the background when no space is open. Idle spaces close after 30 minutes, or sooner when memory is short.
 
@@ -48,10 +50,8 @@ While you are in control, `POST /input` with `{ "space", "do": "size", "width", 
 ## Limits
 
 - The token of the local port keeps out web pages and other Windows users, not programs of the same user.
-- The bridge takes the project from its working folder.
 - A page that does not answer for 10 seconds is reported as frozen. `evaluate` stops after 30 seconds.
 - Every space is private, as in an incognito window, so sites cannot send push notifications to it.
-- Dialogs of a page (`alert`, `confirm`, leaving with unsaved input) are accepted, and the session is told.
 
 ## Check
 

@@ -56,6 +56,36 @@ test("a page that asks to confirm leaving does not stop the session", async () =
   await s.close();
 });
 
+test("a session refuses or answers the next question of a page", async () => {
+  const s = await session();
+  const page = await call(s, "act", { steps: [open("/ask")] });
+  const click = (name: string) => ({ do: "click", ref: ref(page, name) });
+  const kept = await call(s, "act", { steps: [{ do: "refuse_next" }, click("Delete")] });
+  assert.match(kept, /alert "Careful" was accepted[\s\S]*confirm "Delete\?" was refused[\s\S]*kept/);
+  assert.match(await call(s, "act", { steps: [click("Delete")] }), /"Delete\?" was accepted[\s\S]*deleted/, "a refusal is used once");
+  assert.match(await call(s, "act", { steps: [{ do: "answer_next", value: "Alice" }, click("Rename")] }), /answered "Alice"[\s\S]*name Alice/);
+  assert.match(await call(s, "act", { steps: [{ do: "refuse_next" }, click("Rename")] }), /name null/);
+  const mixed = await call(s, "act", { steps: [{ do: "answer_next", value: "Alice" }, { do: "refuse_next" }, click("Delete")] });
+  assert.match(mixed, /1 refuse_next or answer_next not used yet[\s\S]*kept/);
+  await call(s, "act", { steps: [{ do: "refuse_next" }, click("Slow")] });
+  await delay(7000);
+  assert.match(await call(s, "read"), /"Late\?" was refused[\s\S]*late no/);
+  assert.match(await call(s, "act", { steps: [{ do: "refuse_next" }, { do: "click", ref: "0:99" }] }), /ERROR/);
+  assert.match(await call(s, "act", { steps: [click("Delete")] }), /deleted/, "a refusal ends with the next act");
+  await s.close();
+});
+
+test("a session refuses to leave a page with unsaved input", async () => {
+  const s = await session();
+  const page = await call(s, "act", { steps: [open("/"), open("/unsaved")] });
+  await call(s, "act", { steps: [{ do: "type", ref: ref(page, "Draft"), value: "text" }] });
+  const home = ref(page, "Home");
+  for (const step of [open("/"), { do: "back" }, { do: "click", ref: home }, { do: "real_click", ref: home }])
+    assert.match(await call(s, "act", { steps: [{ do: "refuse_next" }, step] }), /^[^E][\s\S]*refused, it stays open[\s\S]*Draft[\s\S]*text/);
+  assert.match(await call(s, "act", { steps: [open("/")] }), /# Form/);
+  await s.close();
+});
+
 test("an open dialog hides the page behind it, not its messages", async () => {
   const s = await session();
   const page = await call(s, "act", { steps: [open("/modal")] });
@@ -103,5 +133,20 @@ test("a tour counts errors when the log is full and leaves the handlers of image
   const lines = await call(s, "tour", { urls: [`${site}/noisy`, `${site}/noisy`, `${site}/image`], sizes: ["390x844"] });
   assert.match(lines.split("\n")[1], /210 new error/);
   assert.equal(await call(s, "evaluate", { code: "document.images[0].style.opacity" }), '"1"');
+  await s.close();
+});
+
+test("the question of a background tab does not use up a refusal", async () => {
+  const s = await session();
+  const page = await call(s, "act", { steps: [open("/ask")] });
+  await call(s, "act", { steps: [{ do: "click", ref: ref(page, "Slow") }, { do: "tab", value: "new" }] });
+  const second = await call(s, "act", { steps: [open("/ask")] });
+  const both = await call(s, "act", { steps: [{ do: "refuse_next" }, { do: "wait_text", value: "Delete" }] });
+  assert.match(both, /not used yet/);
+  await delay(7000);
+  assert.match(await call(s, "read"), /"Late\?" was accepted/);
+  await call(s, "evaluate", { code: `() => { [...document.querySelectorAll("button")].find((b) => b.textContent === "Delete").click() }` });
+  assert.match(await call(s, "read"), /"Delete\?" was refused/);
+  assert.match(second, /Tab 2 of 2/);
   await s.close();
 });

@@ -26,12 +26,16 @@ export class McpSessions {
       res.writeHead(404).end();
       return;
     }
-    session ??= await this.start(decodeURIComponent(String(req.headers["x-project"] ?? "unknown")));
+    if (!session) {
+      const header = (name: string) => decodeURIComponent(String(req.headers[name] ?? ""));
+      const project = header("x-project") || "unknown";
+      session = await this.start(project, header("x-folder") || project);
+    }
     if (req.method === "GET") this.watch(session, res);
     await session.transport.handleRequest(req, res);
   }
 
-  private async start(project: string): Promise<Live> {
+  private async start(project: string, folder: string): Promise<Live> {
     const id = randomUUID();
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => id, enableJsonResponse: true });
     const session: Live = { transport, streams: 0 };
@@ -41,7 +45,7 @@ export class McpSessions {
       this.live.delete(id);
       void this.pool.closeOwnedBy(id).catch((error) => console.error(error));
     };
-    await createMcpServer(this.pool, { id, project }).connect(transport);
+    await createMcpServer(this.pool, { id, project, folder }).connect(transport);
     this.expectReturn(session);
     return session;
   }

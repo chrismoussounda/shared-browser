@@ -8,9 +8,7 @@ import { saveLogin } from "../logins/login-store.ts";
 
 export interface SpaceId {
   project: string;
-  /** Unique inside a project. */
   name: string;
-  /** Named by the session: its login is kept. Otherwise the space is thrown away. */
   kept: boolean;
 }
 
@@ -18,7 +16,6 @@ const LOG_LIMIT = 200;
 const SAVE_DELAY = 400;
 const CLOSE_LIMIT = 10_000;
 
-/** Method and address, without what changes from one call to the next. */
 export const callOf = (request: Request) => `${request.method()} ${request.url().split("?")[0]}`;
 
 /** Requests of a service worker have no frame: Playwright throws. */
@@ -30,22 +27,22 @@ function pageOf(request: Request): Page | undefined {
   }
 }
 
+export type Answer = { refuse: true } | { text: string };
+
 export class Space {
   readonly id: SpaceId;
   readonly owner: string;
   readonly context: BrowserContext;
   readonly logs: string[] = [];
   readonly files: string[] = [];
-  /** Told to the session with its next read. */
   readonly notes: string[] = [];
+  readonly answers: Answer[] = [];
+  staysAsked = 0;
   readonly pending = new Set<Request>();
-  /** Calls no longer waited for, such as long polls: each stays here until one like it ends. */
   readonly endless = new Set<string>();
-  /** The last step put the mouse on what to scroll. */
   hovering = false;
   readonly downloading = new Set<Promise<unknown>>();
   page!: Page;
-  /** Lines ever logged: `logs` itself is cut. */
   logCount = 0;
   private lastUsed = Date.now();
   private jobs = 0;
@@ -81,7 +78,6 @@ export class Space {
     context.on("dialog", (dialog) => void this.answer(dialog));
   }
 
-  /** How long nothing has used the space: none while a job runs or the user has control. */
   get idleMs(): number {
     return this.jobs > 0 || this.underUserControl ? 0 : Date.now() - this.lastUsed;
   }
@@ -92,6 +88,7 @@ export class Space {
 
   setUserControl(on: boolean): void {
     const was = this.underUserControl;
+    if (on) this.answers.length = 0;
     this.userUntil = on ? Date.now() + config.userControlMs : 0;
     if (was !== on) void record(on ? "user-took-control" : "user-gave-back", { project: this.id.project, space: this.id.name });
   }
@@ -166,9 +163,17 @@ export class Space {
   }
 
   private async answer(dialog: Dialog): Promise<void> {
-    const what = dialog.type() === "beforeunload" ? "The page asked to confirm leaving it: accepted, unsaved input is lost" : `${dialog.type()} "${dialog.message().slice(0, 200)}" was accepted`;
-    this.notes.push(what);
-    await dialog.accept(dialog.defaultValue()).catch(() => {});
+    const type = dialog.type();
+    const mine = (dialog.page() ?? this.page) === this.page;
+    const fitting = this.answers.findIndex((a) => mine && ("text" in a ? type === "prompt" : type !== "alert"));
+    const answer = fitting < 0 ? undefined : this.answers.splice(fitting, 1)[0];
+    const refused = answer !== undefined && "refuse" in answer;
+    const typed = answer && "text" in answer ? answer.text : undefined;
+    const said = refused ? "was refused" : typed === undefined ? "was accepted" : `was answered "${typed.slice(0, 200)}"`;
+    if (type !== "beforeunload") this.notes.push(`${type} "${dialog.message().slice(0, 200)}" ${said}`);
+    else this.notes.push(`The page asked to confirm leaving it: ${refused ? "refused, it stays open" : "accepted, unsaved input is lost"}`);
+    if (refused && type === "beforeunload") this.staysAsked++;
+    await (refused ? dialog.dismiss() : dialog.accept(typed ?? dialog.defaultValue())).catch(() => {});
   }
 
   private log(line: string): void {

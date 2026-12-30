@@ -13,6 +13,7 @@ import { within } from "../common/within.ts";
 export interface Session {
   id: string;
   project: string;
+  folder: string;
 }
 
 const INSTRUCTIONS = `One Chrome shared by every Claude session on this PC. Each session works in its own private spaces.
@@ -27,7 +28,7 @@ const space = z.string().regex(/^[\w-]{1,40}$/).optional().describe("Name of a k
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
 export function createMcpServer(pool: Pool, session: Session): McpServer {
-  const server = new McpServer({ name: "shared-browser", version: "0.2.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "shared-browser", version: "0.3.0" }, { instructions: INSTRUCTIONS });
 
   const inSpace = async (name: string | undefined, job: (s: Space) => Promise<CallToolResult>, changes = false): Promise<CallToolResult> => {
     try {
@@ -45,10 +46,10 @@ export function createMcpServer(pool: Pool, session: Session): McpServer {
     "act",
     {
       description: `Run one or several steps in order, then return the page read again.
-Steps: open (value: address), click (ref), fill (ref, value: text, option of a list, or true/false for a checkbox), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref of the file field or of the button that asks for a file, value: file path, absolute or from the project folder, several separated by |), wait_text (value), scroll (value: pixels, ref: something inside the block to scroll, else the middle of the screen or what was just hovered), back, tab (value: number or "new"), close_tab, size (value: 390x844).`,
+Steps: open (value: address), click (ref), fill (ref, value: text, option of a list, or true/false for a checkbox), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref of the file field or of the button that asks for a file, value: file path, absolute or from the folder of the session, several separated by |), wait_text (value), scroll (value: pixels, ref: something inside the block to scroll, else the middle of the screen or what was just hovered), back, tab (value: number or "new"), close_tab, size (value: 390x844), refuse_next (before the step that makes the page ask: refuses its next confirm, prompt or leave question), answer_next (value: text for its next prompt), both kept until the next act. Without these two, every question of the page is accepted.`,
       inputSchema: { space, steps: z.array(stepSchema).min(1).max(40) },
     },
-    ({ space: name, steps }) => inSpace(name, async (s) => text(await act(s, steps)), true),
+    ({ space: name, steps }) => inSpace(name, async (s) => text(await act(s, steps, session.folder)), true),
   );
 
   server.registerTool(
