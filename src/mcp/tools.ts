@@ -27,7 +27,7 @@ const space = z.string().regex(/^[\w-]{1,40}$/).optional().describe("Name of a k
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
 export function createMcpServer(pool: Pool, session: Session): McpServer {
-  const server = new McpServer({ name: "shared-browser", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "shared-browser", version: "0.1.1" }, { instructions: INSTRUCTIONS });
 
   const inSpace = async (name: string | undefined, job: (s: Space) => Promise<CallToolResult>, changes = false): Promise<CallToolResult> => {
     try {
