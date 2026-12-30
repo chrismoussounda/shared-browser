@@ -6,6 +6,9 @@ import { config, paths } from "./common/config.ts";
 
 export const base = `http://127.0.0.1:${config.port}`;
 
+/** A busy PC can need more than 12 s; Claude Code gives up on an MCP server after 30 s. */
+const START_LIMIT = 25_000;
+
 const isUp = () => fetch(`${base}/health`).then((r) => r.ok, () => false);
 
 const detached = (file: string, stdio: "ignore" | ["ignore", number, number]) =>
@@ -15,7 +18,7 @@ export async function ensureServer(): Promise<void> {
   if (await isUp()) return;
   mkdirSync(config.dataDir, { recursive: true });
   detached("ensure-server.ts", "ignore");
-  for (let i = 0; i < 80; i++) {
+  for (const end = Date.now() + START_LIMIT; Date.now() < end; ) {
     await delay(150);
     if (await isUp()) return;
   }

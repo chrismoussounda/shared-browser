@@ -3,9 +3,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { act, read, stepSchema } from "../browser/actions.ts";
-import { keepPicture, takePicture, tour } from "../browser/pictures.ts";
+import { keepParts, takeFullPicture, takePicture, tour } from "../browser/pictures.ts";
 import type { Pool } from "../browser/pool.ts";
 import type { Space } from "../browser/space.ts";
+import { waitForStable } from "../browser/stable.ts";
 import { record } from "../common/journal.ts";
 import { within } from "../common/within.ts";
 
@@ -44,7 +45,7 @@ export function createMcpServer(pool: Pool, session: Session): McpServer {
     "act",
     {
       description: `Run one or several steps in order, then return the page read again.
-Steps: open (value: address), click (ref), fill (ref, value: text, option of a list, or true/false for a checkbox), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref, value: file path, absolute or from the project folder), wait_text (value), scroll (value: pixels), back, tab (value: number or "new"), close_tab, size (value: 390x844).`,
+Steps: open (value: address), click (ref), fill (ref, value: text, option of a list, or true/false for a checkbox), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref of the file field or of the button that asks for a file, value: file path, absolute or from the project folder, several separated by |), wait_text (value), scroll (value: pixels, ref: something inside the block to scroll, else the middle of the screen or what was just hovered), back, tab (value: number or "new"), close_tab, size (value: 390x844).`,
       inputSchema: { space, steps: z.array(stepSchema).min(1).max(40) },
     },
     ({ space: name, steps }) => inSpace(name, async (s) => text(await act(s, steps)), true),
@@ -53,17 +54,21 @@ Steps: open (value: address), click (ref), fill (ref, value: text, option of a l
   server.registerTool(
     "read",
     { description: "Read the page: its text and the elements to act on, each with a ref.", inputSchema: { space, offset: z.number().int().min(0).optional() }, annotations: { readOnlyHint: true } },
-    ({ space: name, offset }) => inSpace(name, async (s) => text(await read(s, offset))),
+    ({ space: name, offset }) => inSpace(name, async (s) => {
+      if (!offset) await waitForStable(s);
+      return text(await read(s, offset));
+    }),
   );
 
   server.registerTool(
     "screenshot",
-    { description: "Picture of the page. With save, also writes it to a file and returns its path.", inputSchema: { space, full_page: z.boolean().optional(), save: z.boolean().optional() }, annotations: { readOnlyHint: true } },
+    { description: "Picture of the page. A long full_page comes in several parts, top to bottom. With save, also writes it to files and returns their paths.", inputSchema: { space, full_page: z.boolean().optional(), save: z.boolean().optional() }, annotations: { readOnlyHint: true } },
     ({ space: name, full_page, save }) =>
       inSpace(name, async (s) => {
-        const picture = await takePicture(s, full_page);
-        const result: CallToolResult = { content: [{ type: "image", mimeType: "image/jpeg", data: picture.toString("base64") }] };
-        if (save) result.content.push({ type: "text", text: await keepPicture(picture, basename(session.project), String(Date.now())) });
+        const { parts, missing } = full_page ? await takeFullPicture(s) : { parts: [await takePicture(s)], missing: 0 };
+        const result: CallToolResult = { content: parts.map((part) => ({ type: "image", mimeType: "image/jpeg", data: part.toString("base64") })) };
+        if (missing > 0) result.content.push({ type: "text", text: `${missing} px of content are not pictured.` });
+        if (save) result.content.push({ type: "text", text: (await keepParts(parts, basename(session.project), String(Date.now()))).join("\n") });
         return result;
       }),
   );

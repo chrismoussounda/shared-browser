@@ -10,6 +10,7 @@ export const config = {
   idleSpaceMs: Number(env.SHARED_BROWSER_IDLE_MS ?? 30 * 60_000),
   lostSessionMs: Number(env.SHARED_BROWSER_LOST_SESSION_MS ?? 30_000),
   userControlMs: Number(env.SHARED_BROWSER_USER_CONTROL_MS ?? 5 * 60_000),
+  waitTextMs: Number(env.SHARED_BROWSER_WAIT_TEXT_MS ?? 15_000),
 };
 
 export const paths = {

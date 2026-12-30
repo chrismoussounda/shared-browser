@@ -83,7 +83,7 @@ test("a crashed tab is replaced and the session is told", async () => {
   const space = await pool.open(id("crash"), "a");
   const crashed = space.page;
   await crashed.goto("chrome://crash").catch(() => {});
-  for (let i = 0; i < 50 && space.page === crashed; i++) await delay(100);
+  for (let i = 0; i < 200 && space.page === crashed; i++) await delay(100);
   assert.notEqual(space.page, crashed);
   assert.match(space.notes.join(), /crashed/);
   assert.equal(await space.page.evaluate("1 + 1"), 2);

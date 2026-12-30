@@ -3,6 +3,8 @@
 declare global {
   interface Window {
     __refs?: Map<string, WeakRef<Element>>;
+    __scroller?: WeakRef<Element>;
+    __undoPicture?: () => void;
   }
 }
 
@@ -24,7 +26,9 @@ export function readFrame(frameIndex: number): string {
     const labelled = e.getAttribute("aria-labelledby")?.split(" ").map((id) => document.getElementById(id)?.innerText ?? "").join(" ");
     const name = e.getAttribute("aria-label") || labelled || input.labels?.[0]?.innerText || e.innerText || input.placeholder || e.title || input.name || e.querySelector("img")?.alt || "";
     const kind = e.getAttribute("role") || e.tagName.toLowerCase() + (e.tagName === "INPUT" ? `:${input.type}` : "");
-    let line = `[${ref}] ${kind} "${short(name, 80)}"`;
+    let line = `[${ref}] ${kind} "${short(name, 200)}"`;
+    const inner = short(e.innerText ?? "", 200);
+    if (inner && !/^(SELECT|TEXTAREA)$/.test(e.tagName) && !short(name, 1000).includes(inner)) line += ` shows "${inner}"`;
     if (e.tagName === "SELECT") line += ` = ${(e as HTMLSelectElement).selectedOptions[0]?.text ?? ""}`;
     else if (/^(checkbox|radio)$/.test(input.type)) line += input.checked ? " (checked)" : "";
     else if (input.type === "password") line += input.value ? " = (filled)" : "";
@@ -34,6 +38,23 @@ export function readFrame(frameIndex: number): string {
     return line;
   };
 
+  // Waits below the screen to fade in when scrolled to: part of the page, unlike a closed menu or drawer.
+  const fadesInLater = (e: HTMLElement) => {
+    for (let x: Element | null = e; x; x = x.parentElement) if (getComputedStyle(x).position === "fixed") return false;
+    const box = e.getBoundingClientRect();
+    return box.top >= innerHeight && box.left < innerWidth && box.right > 0 && e.checkVisibility({ visibilityProperty: true });
+  };
+
+  // Rows and cards made clickable by script alone, without a role.
+  const pointer = (x: Element | null) => !!x && getComputedStyle(x).cursor === "pointer";
+  const clickable = (e: HTMLElement) => {
+    if (/^(LABEL|HTML|BODY|IFRAME)$/.test(e.tagName) || !(e.innerText?.trim() || e.getAttribute("aria-label") || e.title)) return false;
+    return (pointer(e) && !pointer(e.parentElement)) || (e.tabIndex === 0 && e.hasAttribute("tabindex") && !/^(auto|scroll)$/.test(getComputedStyle(e).overflowY));
+  };
+
+  const fitsOneLine = (e: HTMLElement) =>
+    !e.shadowRoot && short(e.innerText, 200) === short(e.innerText, 1e6) && !e.querySelector(`${interactive},h1,h2,h3,h4,h5,h6,[tabindex="0"]`) && (pointer(e) || ![...e.querySelectorAll("*")].some(pointer));
+
   const walk = (root: Element | ShadowRoot) => {
     for (const e of root.children as Iterable<HTMLElement>) {
       if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|svg)$/.test(e.tagName) || e.inert || e.getAttribute("aria-hidden") === "true") continue;
@@ -41,10 +62,19 @@ export function readFrame(frameIndex: number): string {
       const hiddenInput = e.tagName === "INPUT" && /^(checkbox|radio|file)$/.test((e as HTMLInputElement).type);
       // No box of its own, but its children have theirs.
       const boxless = getComputedStyle(e).display === "contents";
-      if (!hiddenInput && !boxless && !(e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true)) continue;
+      if (!hiddenInput && !boxless && !(e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true) && !fadesInLater(e)) continue;
       if (e.matches(interactive)) {
         out.push(describe(e));
         continue;
+      }
+      if (clickable(e)) {
+        if (fitsOneLine(e)) {
+          out.push(describe(e));
+          continue;
+        }
+        const ref = `${frameIndex}:${++count}`;
+        refs.set(ref, new WeakRef(e));
+        out.push(`[${ref}] clickable ${e.tagName.toLowerCase()} "${short(e.getAttribute("aria-label") ?? "", 200)}", with:`);
       }
       const own = [...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => (n as Text).data).join(" ");
       if (own.trim()) out.push((/^H[1-6]$/.test(e.tagName) ? "#".repeat(Number(e.tagName[1])) + " " : "") + short(own, 8000));
@@ -61,6 +91,28 @@ export function readFrame(frameIndex: number): string {
       if (!modal.contains(e) && e.innerText.trim()) out.push(`${e.getAttribute("role") ?? "live"}: ${short(e.innerText, 2000)}`);
   } else if (document.body) walk(document.body);
   return out.join("\n");
+}
+
+/** Whether a read would list one of these elements. Same rules as readFrame. */
+export function canRead(elements: Element[]): "readable" | "hidden" | "absent" {
+  const modal = [...document.querySelectorAll("dialog:modal,[aria-modal=true]")].filter((e) => e.checkVisibility()).at(-1);
+  const ancestors = (e: Element) => {
+    const all: Element[] = [];
+    for (let x: Element | null = e; x; x = x.parentElement ?? (x.getRootNode() as ShadowRoot).host ?? null) all.push(x);
+    return all;
+  };
+  const readable = elements.some((e) => {
+    const line = ancestors(e);
+    if (line.some((x) => x.matches("[aria-hidden=true],[inert],script,style,noscript,template"))) return false;
+    if (modal && !line.includes(modal) && !line.some((x) => x.matches("[role=alert],[role=status],[aria-live]"))) return false;
+    // An element without a box of its own is seen through the one that holds it.
+    const boxed = line.find((x) => getComputedStyle(x).display !== "contents") ?? e;
+    if (boxed.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return true;
+    if (line.some((x) => getComputedStyle(x).position === "fixed")) return false;
+    const box = boxed.getBoundingClientRect();
+    return box.top >= innerHeight && box.left < innerWidth && box.right > 0 && boxed.checkVisibility({ visibilityProperty: true });
+  });
+  return readable ? "readable" : elements.length > 0 ? "hidden" : "absent";
 }
 
 export function clickRef(ref: string): string {
@@ -117,14 +169,14 @@ export function fillRef([ref, value]: [string, string]): string {
   return "ok";
 }
 
-/** Resolves once the page has stopped changing, or after `max` ms. */
-export function waitForQuiet(max: number): Promise<void> {
+/** Resolves once the page has not changed for `quiet` ms, or after `max` ms. */
+export function waitForQuiet([quiet, max]: [number, number]): Promise<void> {
   return new Promise((resolve) => {
-    let timer = setTimeout(finish, 60);
+    let timer = setTimeout(finish, quiet);
     const limit = setTimeout(finish, max);
     const observer = new MutationObserver(() => {
       clearTimeout(timer);
-      timer = setTimeout(finish, 60);
+      timer = setTimeout(finish, quiet);
     });
     function finish() {
       clearTimeout(timer);
@@ -136,21 +188,70 @@ export function waitForQuiet(max: number): Promise<void> {
   });
 }
 
+/** Finds the block that scrolls in place of the page, if any, and returns how much of it is out of sight. */
+export function findScroller(): number {
+  window.__scroller = undefined;
+  if (document.documentElement.scrollHeight > innerHeight + 1) return 0;
+  const [largest] = [...document.querySelectorAll("body *")]
+    .filter((e) => e.scrollHeight > e.clientHeight + 1 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 2 && /^(auto|scroll)$/.test(getComputedStyle(e).overflowY))
+    .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight);
+  if (!largest) return 0;
+  window.__scroller = new WeakRef(largest);
+  return largest.scrollHeight - largest.clientHeight;
+}
+
+/** What the block found by findScroller still hides. */
+export function hiddenInScroller(): number {
+  const block = window.__scroller?.deref();
+  return block ? block.scrollHeight - block.clientHeight : 0;
+}
+
+/** Bars held at the bottom of the screen would cover the middle of a full picture: puts them at the end of the page. */
+export function lowerBars(): void {
+  const shift = document.documentElement.scrollHeight - innerHeight;
+  const undo: (() => void)[] = [];
+  window.__undoPicture = () => undo.forEach((f) => f());
+  if (shift < 1) return;
+  const set = (e: HTMLElement, styles: Record<string, string>) => {
+    const before = e.getAttribute("style");
+    for (const [name, value] of Object.entries(styles)) e.style.setProperty(name, value, "important");
+    undo.push(() => (before === null ? e.removeAttribute("style") : e.setAttribute("style", before)));
+  };
+  // Inside such a block, "fixed" follows the block and not the screen.
+  const heldByParent = (e: Element) => {
+    for (let x = e.parentElement; x; x = x.parentElement) {
+      const { transform, translate, scale, rotate, filter, backdropFilter, perspective } = getComputedStyle(x);
+      if ([transform, translate, scale, rotate, filter, backdropFilter, perspective].some((value) => value !== "none")) return true;
+    }
+    return false;
+  };
+  const moved: HTMLElement[] = [];
+  for (const e of document.querySelectorAll<HTMLElement>("body *")) {
+    const style = getComputedStyle(e);
+    if (style.position === "sticky" && style.bottom !== "auto" && style.top === "auto") set(e, { position: "relative", inset: "auto" });
+    if (style.position !== "fixed" || e.getBoundingClientRect().top < innerHeight / 2 || moved.some((m) => m.contains(e)) || heldByParent(e)) continue;
+    const [x = "0px", y = "0px"] = style.translate === "none" ? [] : style.translate.split(" ");
+    set(e, { transition: "none", animation: "none", translate: `${x} calc(${y} + ${shift}px)` });
+    moved.push(e);
+  }
+}
+
 /** Scrolls down at a human pace: images and sections that appear on scroll would stay empty in a full picture. */
 export async function showEverything(): Promise<void> {
   const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const step = Math.round(innerHeight * 0.7);
-  for (let y = 0, n = 0; y < document.documentElement.scrollHeight && n < 60; y += step, n++) {
-    scrollTo({ top: y, behavior: "instant" });
+  const inner = window.__scroller?.deref();
+  for (let y = 0, n = 0; y < (inner ?? document.documentElement).scrollHeight && n < 60; y += step, n++) {
+    (inner ?? window).scrollTo({ top: y, behavior: "instant" });
     await pause(90);
   }
   const images = [...document.images].filter((i) => !i.complete);
   await Promise.race([Promise.all(images.map((i) => new Promise((r) => { i.addEventListener("load", r, { once: true }); i.addEventListener("error", r, { once: true }); }))), pause(3000)]);
-  scrollTo({ top: 0, behavior: "instant" });
+  (inner ?? window).scrollTo({ top: 0, behavior: "instant" });
   await pause(100);
 }
 
 export async function waitForAnimations(max: number): Promise<void> {
-  const running = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+  const running = document.getAnimations().filter((a) => a.playState === "running" && a.timeline === document.timeline && a.effect?.getComputedTiming().endTime !== Infinity);
   await Promise.race([Promise.allSettled(running.map((a) => a.finished)), new Promise((r) => setTimeout(r, max))]);
 }
