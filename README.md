@@ -1,6 +1,11 @@
 # Shared browser
 
-One Chrome for every Claude Code session on a Windows PC, driven over MCP. Each session works in its own spaces, with its own cookies.
+One Chrome for every Claude Code session on a Windows PC, driven over MCP. Each session works in its own spaces, with its own cookies, and you can watch them live and take control.
+
+![The live view: two open spaces, with the user in control of a demo shop](docs/live-view.png)
+
+- **Windows only**: saved logins are encrypted with the data protection of Windows.
+- **Test and demo accounts only**: a session acts by itself in whatever it is signed in to, so never sign in with a personal account.
 
 ## How it works
 
@@ -17,12 +22,16 @@ One Chrome for every Claude Code session on a Windows PC, driven over MCP. Each 
 
 ## Install
 
-Needs Node 22.18 or newer and Google Chrome.
+Needs Windows, Node 22.18 or newer and Google Chrome.
 
 ```sh
-npm install
-claude mcp add --scope user shared-browser -- node C:/path/to/app/src/bridge.ts
+git clone https://github.com/chrismoussounda/shared-browser.git
+cd shared-browser
+npm ci
+claude mcp add --scope user shared-browser -- node C:/path/to/shared-browser/src/bridge.ts
 ```
+
+Give the full path of the folder, then restart the open sessions.
 
 ## Watch and take control
 
@@ -30,7 +39,7 @@ claude mcp add --scope user shared-browser -- node C:/path/to/app/src/bridge.ts
 node src/open-view.ts
 ```
 
-The page shows every open space live. **Prendre la main** pauses the session and lets you click, scroll and type, until you give control back or stop for five minutes. **Ouvrir une vraie fenêtre** opens a normal Chrome window for sites that refuse a sign-in without one, such as Google; close it, or give control back, and the login goes into the space.
+The page shows every open space live, in French when the browser is in French, else in English. **Take control** pauses the session and lets you click, scroll and type, until you give control back or stop for five minutes. **Open a real window** opens a normal Chrome window for sites that refuse a sign-in without one, such as Google; close it, or give control back, and the login goes into the space.
 
 While you are in control, `POST /input` with `{ "space", "do": "size", "width", "height" }` sets the size of the page (240 to 2560 px), for a client that shows it on a phone. The session is told with its next read.
 
@@ -60,4 +69,8 @@ npm run check
 npm test
 ```
 
-Each test file starts its own server and its own Chrome; two run at a time.
+Each test file starts its own server and its own Chrome; two run at a time. GitHub runs the same checks on every pull request.
+
+## License
+
+[MIT](LICENSE)

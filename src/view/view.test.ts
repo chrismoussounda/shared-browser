@@ -27,6 +27,15 @@ test("the link given to the user opens the view, even from another site", async 
   }
 });
 
+test("the view speaks the language of the browser: French, or else English", async () => {
+  const page = async (language: string) => (await view("/", { headers: { "accept-language": language } })).text();
+  assert.match(await page("fr-FR,fr;q=0.9,en;q=0.8"), /<html lang="fr">[\s\S]*Prendre la main/);
+  assert.match(await page("en-US,en;q=0.9,fr;q=0.8"), /<html lang="en">[\s\S]*Take control/);
+  assert.doesNotMatch(await page("de-DE,de;q=0.9"), /Prendre|[éèêà]/);
+  const refused = await fetch(base, { headers: { "accept-language": "fr" } });
+  assert.match(await refused.text(), /Ouvrez cette page/);
+});
+
 test("the user watches, takes control, clicks, and gives back", async () => {
   await endSessions();
   await delay(300);
