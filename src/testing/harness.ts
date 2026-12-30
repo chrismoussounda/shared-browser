@@ -37,7 +37,8 @@ const web = createServer((req, res) => {
   const token = /refresh=(\d+)/.exec(req.headers.cookie ?? "")?.[1];
   if (url.pathname === "/login") return html("<h1>Signed in</h1>", `refresh=${(valid = ++last)}; Path=/; HttpOnly; Max-Age=9999`);
   if (url.pathname === "/account") return token && Number(token) === valid ? html("<h1>My account</h1>", `refresh=${(valid = ++last)}; Path=/; HttpOnly; Max-Age=9999`) : html("<h1>Signed out</h1>");
-  if (url.pathname === "/unsaved") return html("<h1>Draft</h1><input aria-label=Draft><script>addEventListener('beforeunload', (e) => e.preventDefault())</script>");
+  if (url.pathname === "/unsaved") return html("<h1>Draft</h1><input aria-label=Draft><a href='/'>Home</a><script>addEventListener('beforeunload', (e) => e.preventDefault())</script>");
+  if (url.pathname === "/ask") return html(`<button onclick="alert('Careful');said.textContent=confirm('Delete?')?'deleted':'kept'">Delete</button><button onclick="said.textContent='name '+prompt('Name?','Bob')">Rename</button><button onclick="setTimeout(()=>{said.textContent=confirm('Late?')?'late yes':'late no'},7000)">Slow</button><p id="said"></p>`);
   if (url.pathname === "/long") return html(`<h1>Long</h1><div style="height:3000px"></div><p id="late" style="height:100px;width:100%;background:#fff"></p><script>new IntersectionObserver(([e]) => { if (e.isIntersecting) late.style.background = "#f00" }).observe(late)</script>`);
   if (url.pathname === "/fields") return html(`<div style="display:contents"><label>When <input type="date" value="2026-01-05"></label></div><label><input type="checkbox"> Terms</label><label>Photo <input type="file" onchange="picked.textContent=this.files[0].name"></label><p id="picked"></p><p>${"long ".repeat(200)}END</p>`);
   if (url.pathname === "/twice") return html(`<p hidden>Dashboard</p><p id="shown"></p><iframe srcdoc="<p>Pay here</p>"></iframe><script>setTimeout(() => { shown.textContent = "Dashboard" }, 300)</script>`);
