@@ -1,5 +1,4 @@
-// A server of its own, a real Chrome and a small web site, for one test file (each runs in its own process).
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -30,7 +29,6 @@ export let site = "";
 let last = 0;
 let valid = 0;
 
-/** Each page load spends the refresh token and gives a new one. */
 const web = createServer((req, res) => {
   const url = new URL(req.url!, "http://x");
   const html = (body: string, cookie?: string) => res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...(cookie ? { "set-cookie": cookie } : {}) }).end(body);
@@ -80,7 +78,12 @@ function startServer(): ChildProcess {
   return spawn(process.execPath, [join(root, "server.ts")], { env, stdio: ["ignore", "inherit", "inherit"] });
 }
 
-/** Kills the server, as a crash would, and starts another one. */
+function stopListeningServer(): void {
+  if (server.exitCode === null) return void server.kill();
+  const line = execFileSync("netstat", ["-ano", "-p", "TCP"], { encoding: "utf8" }).split("\n").find((l) => l.includes(`127.0.0.1:${port} `) && l.includes("LISTENING"));
+  if (line) process.kill(Number(line.trim().split(/\s+/).at(-1)));
+}
+
 export async function restartServer(): Promise<void> {
   server.kill();
   await delay(700);
@@ -116,7 +119,7 @@ before(async () => {
 
 after(async () => {
   await endSessions();
-  server.kill();
+  stopListeningServer();
   web.closeAllConnections();
   web.close();
   await delay(500);
