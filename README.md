@@ -30,6 +30,8 @@ node src/open-view.ts
 
 The page shows every open space live. **Prendre la main** pauses the session and lets you click, scroll and type, until you give control back or stop for five minutes. **Ouvrir une vraie fenêtre** opens a normal Chrome window for sites that refuse a sign-in without one, such as Google; close it, or give control back, and the login goes into the space.
 
+While you are in control, `POST /input` with `{ "space", "do": "size", "width", "height" }` sets the size of the page (240 to 2560 px), for a client that shows it on a phone. The session is told with its next read.
+
 ## Settings
 
 | Variable | Default | Meaning |

@@ -51,6 +51,25 @@ test("the user watches, takes control, clicks, and gives back", async () => {
   assert.match(journal, /user-took-control[\s\S]*user-gave-back/);
 });
 
+test("the user in control changes the size of the page, and the session is told", async () => {
+  await endSessions();
+  await delay(300);
+  const s = await session();
+  await call(s, "act", { steps: [open("/")] });
+  const spaces = async () => (await (await view("/spaces")).json()) as { id: string; width: number; height: number }[];
+  const [space] = await spaces();
+  const input = (body: object) => view("/input", { method: "POST", body: JSON.stringify({ space: space.id, ...body }) });
+  const size = { do: "size", width: 412, height: 780 };
+  assert.equal((await input(size)).status, 409);
+  await input({ do: "take" });
+  assert.equal((await input({ do: "size", width: 412 })).status, 409);
+  assert.equal((await input(size)).status, 200);
+  assert.deepEqual((await spaces()).map((s) => [s.width, s.height]), [[412, 780]]);
+  await input({ do: "give" });
+  assert.match(await call(s, "read"), /the user set the page to 412x780/);
+  assert.match(await call(s, "evaluate", { code: "innerWidth" }), /412/);
+});
+
 test("taking control stops a call that is already running", async () => {
   await endSessions();
   await delay(300);

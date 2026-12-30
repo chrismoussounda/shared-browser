@@ -9,10 +9,12 @@ import { VIEW_PAGE } from "./view-page.ts";
 
 const inputSchema = z.object({
   space: z.string(),
-  do: z.enum(["take", "give", "click", "wheel", "text", "key", "open", "back", "window"]),
+  do: z.enum(["take", "give", "click", "wheel", "text", "key", "open", "back", "window", "size"]),
   x: z.number().min(0).max(1).optional(),
   y: z.number().min(0).max(1).optional(),
   value: z.union([z.string().max(2000), z.number()]).optional(),
+  width: z.number().int().min(240).max(2560).optional(),
+  height: z.number().int().min(240).max(2560).optional(),
 });
 
 const idOf = (s: Space) => Buffer.from(`${s.id.project}\0${s.id.name}`).toString("base64url");
@@ -30,7 +32,7 @@ export class View {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'" }).end(VIEW_PAGE);
       return;
     }
-    if (url.pathname === "/spaces") return void json((await this.pool.list()).map((s) => ({ id: idOf(s), project: basename(s.id.project), name: s.id.name, kept: s.id.kept, yours: s.underUserControl, url: s.page.url() })));
+    if (url.pathname === "/spaces") return void json((await this.pool.list()).map((s) => ({ id: idOf(s), project: basename(s.id.project), name: s.id.name, kept: s.id.kept, yours: s.underUserControl, url: s.page.url(), ...s.page.viewportSize() })));
     if (url.pathname === "/stream") {
       const space = await this.find(url.searchParams.get("space"));
       return space ? this.stream(space, res) : void json({ error: "closed" }, 404);
@@ -55,6 +57,7 @@ export class View {
       return;
     }
     if (!space.underUserControl) return "Prenez la main d'abord.";
+    if (input.do === "size" && !(input.width && input.height)) return "Donnez une largeur et une hauteur.";
     space.setUserControl(true);
     if (input.do === "window") {
       // Lasts as long as the user needs: the page must stay usable meanwhile.
@@ -74,6 +77,12 @@ export class View {
           return page.mouse.wheel(0, Number(input.value));
         case "text": return page.keyboard.insertText(String(input.value));
         case "key": return page.keyboard.press(String(input.value));
+        case "size": {
+          const size = { width: input.width!, height: input.height! };
+          await page.setViewportSize(size);
+          space.notes.push(`the user set the page to ${size.width}x${size.height}`);
+          return;
+        }
         case "back": return void (await page.goBack({ waitUntil: "commit" }));
         case "open": {
           const url = new URL(String(input.value));
