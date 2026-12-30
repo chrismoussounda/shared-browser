@@ -1,6 +1,8 @@
 {
   "name": "shared-browser",
   "version": "0.3.0",
+  "description": "One shared Chrome for several Claude Code sessions on Windows: an MCP server with private spaces, encrypted saved logins and a live view you can take control of.",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {
