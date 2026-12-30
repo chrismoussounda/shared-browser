@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { Pool } from "../browser/pool.ts";
 import type { Space } from "../browser/space.ts";
 import { signInByHand } from "./sign-in-window.ts";
-import { VIEW_PAGE } from "./view-page.ts";
+import { type Texts, textsFor } from "./texts.ts";
+import { viewPage } from "./view-page.ts";
 
 const inputSchema = z.object({
   space: z.string(),
@@ -27,9 +28,10 @@ export class View {
   }
 
   async handle(req: IncomingMessage, res: ServerResponse, url: URL, body: () => Promise<unknown>): Promise<void> {
+    const t = textsFor(req.headers["accept-language"]);
     const json = (value: unknown, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
     if (url.pathname === "/") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'" }).end(VIEW_PAGE);
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'" }).end(viewPage(t));
       return;
     }
     if (url.pathname === "/spaces") return void json((await this.pool.list()).map((s) => ({ id: idOf(s), project: basename(s.id.project), name: s.id.name, kept: s.id.kept, yours: s.underUserControl, url: s.page.url(), ...s.page.viewportSize() })));
@@ -41,7 +43,7 @@ export class View {
       const input = inputSchema.parse(await body());
       const space = await this.find(input.space);
       if (!space) return void json({ error: "closed" }, 404);
-      const error = await this.input(space, input);
+      const error = await this.input(space, input, t);
       return void json(error ? { error } : { ok: true }, error ? 409 : 200);
     }
     res.writeHead(404).end();
@@ -51,13 +53,13 @@ export class View {
     return (await this.pool.list()).find((s) => idOf(s) === id);
   }
 
-  private async input(space: Space, input: z.infer<typeof inputSchema>): Promise<string | undefined> {
+  private async input(space: Space, input: z.infer<typeof inputSchema>, t: Texts): Promise<string | undefined> {
     if (input.do === "take" || input.do === "give") {
       space.setUserControl(input.do === "take");
       return;
     }
-    if (!space.underUserControl) return "Prenez la main d'abord.";
-    if (input.do === "size" && !(input.width && input.height)) return "Donnez une largeur et une hauteur.";
+    if (!space.underUserControl) return t.takeFirst;
+    if (input.do === "size" && !(input.width && input.height)) return t.sizeMissing;
     space.setUserControl(true);
     if (input.do === "window") {
       // Lasts as long as the user needs: the page must stay usable meanwhile.

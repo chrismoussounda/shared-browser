@@ -3,6 +3,7 @@ import { Pool } from "./browser/pool.ts";
 import { config } from "./common/config.ts";
 import { localToken, sameToken } from "./common/token.ts";
 import { McpSessions } from "./mcp/sessions.ts";
+import { textsFor } from "./view/texts.ts";
 import { View } from "./view/view.ts";
 
 const BODY_LIMIT = 100_000;
@@ -24,6 +25,7 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 const cookieToken = (req: IncomingMessage) => /(?:^|;\s*)key=([0-9a-f]+)/.exec(req.headers.cookie ?? "")?.[1];
 
 const server = createServer(async (req, res) => {
+  const t = textsFor(req.headers["accept-language"]);
   try {
     const { host = "", origin } = req.headers;
     // Stops pages of other sites, including DNS rebinding.
@@ -41,12 +43,12 @@ const server = createServer(async (req, res) => {
         .end('<!doctype html><script>location.replace("/")</script>');
       return;
     }
-    if (!sameToken(cookieToken(req), token)) return void res.writeHead(401, { "content-type": "text/plain; charset=utf-8" }).end("Ouvrez cette page avec : node src/open-view.ts");
+    if (!sameToken(cookieToken(req), token)) return void res.writeHead(401, { "content-type": "text/plain; charset=utf-8" }).end(t.openWith);
     await view.handle(req, res, url, () => readJson(req));
   } catch (error) {
     console.error(error);
     if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "L’action a échoué." }));
+    res.end(JSON.stringify({ error: t.failed }));
   }
 });
 
