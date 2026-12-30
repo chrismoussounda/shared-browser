@@ -90,7 +90,7 @@ async function waitForText(space: Space, text: string): Promise<void> {
   throw new Error(`"${text}" ${hidden ? "is in the page but hidden, or behind the open dialog, after" : "did not appear in"} ${config.waitTextMs / 1000} s`);
 }
 
-async function perform(space: Space, step: Step): Promise<void> {
+async function perform(space: Space, step: Step, folder: string): Promise<void> {
   const { page } = space;
   switch (step.do) {
     case "open": {
@@ -132,7 +132,7 @@ async function perform(space: Space, step: Step): Promise<void> {
       return settle(space, () => page.keyboard.press(need(step, "value")));
     case "upload": {
       const target = await element(space, need(step, "ref"));
-      const files = need(step, "value").split("|").map((file) => resolve(space.id.project, file.trim()));
+      const files = need(step, "value").split("|").map((file) => resolve(folder, file.trim()));
       if (await within(ANSWER_LIMIT, target.evaluate((e) => e instanceof HTMLInputElement && e.type === "file"), FROZEN)) return settle(space, () => target.setInputFiles(files));
       return settle(space, async () => {
         const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 4000 }), target.click({ timeout: 4000 })]);
@@ -169,11 +169,11 @@ async function perform(space: Space, step: Step): Promise<void> {
   }
 }
 
-export async function act(space: Space, steps: Step[]): Promise<string> {
+export async function act(space: Space, steps: Step[], folder: string): Promise<string> {
   for (const [i, step] of steps.entries()) {
     try {
       if (space.underUserControl) throw new Error("the user has taken control, wait and read the page again");
-      await perform(space, step);
+      await perform(space, step, folder);
       space.hovering = step.do === "hover" || (step.do === "scroll" && (space.hovering || step.ref !== undefined));
     } catch (error) {
       const why = (error as Error).message.split("\n")[0];

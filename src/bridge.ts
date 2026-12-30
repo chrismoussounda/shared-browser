@@ -2,6 +2,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { localToken } from "./common/token.ts";
+import { projectOf } from "./common/project.ts";
 import { patientFetch } from "./common/patient-fetch.ts";
 import { base, ensureServer } from "./ensure-server.ts";
 
@@ -17,7 +18,7 @@ async function connect(): Promise<void> {
   await ensureServer();
   http = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
     fetch: patientFetch,
-    requestInit: { headers: { authorization: `Bearer ${localToken()}`, "x-project": encodeURIComponent(process.cwd().toLowerCase()) } },
+    requestInit: { headers: { authorization: `Bearer ${localToken()}`, "x-project": encodeURIComponent(projectOf(process.cwd())), "x-folder": encodeURIComponent(process.cwd()) } },
   });
   http.onmessage = (message) => {
     if (hello && "id" in message && "id" in hello && message.id === hello.id && "result" in message) {

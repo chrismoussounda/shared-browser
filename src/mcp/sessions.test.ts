@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { call, data, endSessions, open, restartServer, session } from "../testing/harness.ts";
+import { call, data, endSessions, open, ref, restartServer, session } from "../testing/harness.ts";
 
 test("a named login survives sessions, a one-use token and a server restart, encrypted", async () => {
   let s = await session();
@@ -44,6 +44,21 @@ test("a session cannot enter the space of another one, nor of another project", 
   await delay(500);
   assert.match(await call(b, "act", { space: "tenant", steps: [open("/account")] }), /My account/, "free again once its session ended");
   await call(b, "close_space", { space: "tenant", forget_login: true });
+});
+
+test("a session in a folder of a repository finds its logins, and uploads from where it works", async () => {
+  const web = join(data, "repo", "apps", "web");
+  mkdirSync(join(data, "repo", ".git"), { recursive: true });
+  mkdirSync(web, { recursive: true });
+  writeFileSync(join(web, "photo.txt"), "photo");
+  const top = await session(join(data, "repo"));
+  await call(top, "act", { space: "owner", steps: [open("/login")] });
+  await call(top, "close_space", { space: "owner" });
+  const inside = await session(web);
+  assert.match(await call(inside, "act", { space: "owner", steps: [open("/account")] }), /My account/);
+  const fields = await call(inside, "act", { space: "owner", steps: [open("/fields")] });
+  assert.match(await call(inside, "act", { space: "owner", steps: [{ do: "upload", ref: ref(fields, "Photo"), value: "photo.txt" }] }), /^photo\.txt$/m);
+  await call(inside, "close_space", { space: "owner", forget_login: true });
 });
 
 test("a session killed without a goodbye frees its spaces", async () => {

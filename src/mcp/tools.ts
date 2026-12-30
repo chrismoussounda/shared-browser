@@ -13,6 +13,7 @@ import { within } from "../common/within.ts";
 export interface Session {
   id: string;
   project: string;
+  folder: string;
 }
 
 const INSTRUCTIONS = `One Chrome shared by every Claude session on this PC. Each session works in its own private spaces.
@@ -45,10 +46,10 @@ export function createMcpServer(pool: Pool, session: Session): McpServer {
     "act",
     {
       description: `Run one or several steps in order, then return the page read again.
-Steps: open (value: address), click (ref), fill (ref, value: text, option of a list, or true/false for a checkbox), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref of the file field or of the button that asks for a file, value: file path, absolute or from the project folder, several separated by |), wait_text (value), scroll (value: pixels, ref: something inside the block to scroll, else the middle of the screen or what was just hovered), back, tab (value: number or "new"), close_tab, size (value: 390x844).`,
+Steps: open (value: address), click (ref), fill (ref, value: text, option of a list, or true/false for a checkbox), type (ref, value: key by key, for fields that react to typing), press (value: key such as Enter), real_click (ref, only when click has no effect), hover (ref), upload (ref of the file field or of the button that asks for a file, value: file path, absolute or from the folder of the session, several separated by |), wait_text (value), scroll (value: pixels, ref: something inside the block to scroll, else the middle of the screen or what was just hovered), back, tab (value: number or "new"), close_tab, size (value: 390x844).`,
       inputSchema: { space, steps: z.array(stepSchema).min(1).max(40) },
     },
-    ({ space: name, steps }) => inSpace(name, async (s) => text(await act(s, steps)), true),
+    ({ space: name, steps }) => inSpace(name, async (s) => text(await act(s, steps, session.folder)), true),
   );
 
   server.registerTool(
