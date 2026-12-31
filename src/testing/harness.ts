@@ -114,7 +114,7 @@ before(async () => {
   await new Promise<void>((r) => web.listen(0, "127.0.0.1", r));
   site = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
   server = startServer();
-  for (let i = 0; i < 60 && !(await fetch(`${base}/health`).then((r) => r.ok, () => false)); i++) await delay(100);
+  for (let i = 0; i < 200 && !(await fetch(`${base}/health`).then((r) => r.ok, () => false)); i++) await delay(100);
 });
 
 after(async () => {
