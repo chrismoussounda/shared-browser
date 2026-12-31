@@ -3,7 +3,7 @@ import type { Frame } from "playwright-core";
 import { z } from "zod";
 import { config } from "../common/config.ts";
 import { FROZEN, within } from "../common/within.ts";
-import { canRead, clickRef, fillRef, readFrame, waitForQuiet } from "./page-script.ts";
+import { canRead, clickRef, fillRef, locateRef, readFrame, waitForQuiet } from "./page-script.ts";
 import type { Space } from "./space.ts";
 import { delay, stillLoading, waitForStable } from "./stable.ts";
 
@@ -16,6 +16,8 @@ export type Step = z.infer<typeof stepSchema>;
 
 const READ_LIMIT = 8000;
 const ANSWER_LIMIT = 10_000;
+const LOCATE_LIMIT = 1000;
+const NAMED_KEY = /^(?:(?:Control|Shift|Alt|Meta|ControlOrMeta)\+)*(?:Enter|Escape|Tab|Space|Backspace|Delete|Home|End|Page(?:Up|Down)|Arrow(?:Up|Down|Left|Right)|F\d{1,2})$|^Control\+.$/;
 
 export async function read(space: Space, offset = 0): Promise<string> {
   const { page } = space;
@@ -189,11 +191,35 @@ async function perform(space: Space, step: Step, folder: string): Promise<void> 
   }
 }
 
+async function tellStep(space: Space, step: Step): Promise<void> {
+  switch (step.do) {
+    case "refuse_next":
+    case "answer_next":
+      return;
+    case "open":
+      return space.did({ do: "open", detail: URL.canParse(step.value ?? "") ? new URL(step.value!).pathname : "" });
+    case "press":
+      return space.did({ do: "press", detail: NAMED_KEY.test(step.value ?? "") ? step.value : "" });
+    case "size":
+      return space.did({ do: "size", detail: step.value });
+  }
+  const frame = step.ref === undefined ? undefined : space.page.frames()[Number(step.ref.split(":")[0])];
+  const found = await (frame && within(LOCATE_LIMIT, frame.evaluate(locateRef, [step.ref!, step.do === "click"] as [string, boolean]), FROZEN).catch(() => undefined));
+  const seen = found && frame === space.page.mainFrame() && found.x >= 0 && found.x <= 1 && found.y >= 0 && found.y <= 1;
+  space.did({ do: step.do === "real_click" ? "click" : step.do, detail: found?.name, ...(seen ? { x: found.x, y: found.y } : {}) });
+}
+
+function stopIfTaken(space: Space): void {
+  if (space.underUserControl) throw new Error("the user has taken control, wait and read the page again");
+}
+
 export async function act(space: Space, steps: Step[], folder: string): Promise<string> {
   space.answers.length = 0;
   for (const [i, step] of steps.entries()) {
     try {
-      if (space.underUserControl) throw new Error("the user has taken control, wait and read the page again");
+      stopIfTaken(space);
+      await tellStep(space, step);
+      stopIfTaken(space);
       await perform(space, step, folder);
       space.hovering = step.do === "hover" || (step.do === "scroll" && (space.hovering || step.ref !== undefined));
     } catch (error) {

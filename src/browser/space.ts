@@ -12,7 +12,17 @@ export interface SpaceId {
   kept: boolean;
 }
 
+export interface Done {
+  at: number;
+  do: string;
+  detail?: string;
+  x?: number;
+  y?: number;
+}
+
 const LOG_LIMIT = 200;
+const DONE_LIMIT = 30;
+const WORKING_MS = 30_000;
 const SAVE_DELAY = 400;
 const CLOSE_LIMIT = 10_000;
 
@@ -37,6 +47,8 @@ export class Space {
   readonly files: string[] = [];
   readonly notes: string[] = [];
   readonly answers: Answer[] = [];
+  readonly done: Done[] = [];
+  readonly watchers = new Set<() => void>();
   staysAsked = 0;
   readonly pending = new Set<Request>();
   readonly endless = new Set<string>();
@@ -46,6 +58,8 @@ export class Space {
   logCount = 0;
   private lastUsed = Date.now();
   private jobs = 0;
+  private sessionJobs = 0;
+  private sessionUntil = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private userUntil = 0;
   private saveTimer: NodeJS.Timeout | undefined;
@@ -83,7 +97,17 @@ export class Space {
   }
 
   get underUserControl(): boolean {
-    return Date.now() < this.userUntil;
+    return this.userLeftMs > 0;
+  }
+
+  get userLeftMs(): number {
+    return Math.max(0, this.userUntil - Date.now());
+  }
+
+  did(what: Omit<Done, "at">): void {
+    this.done.push({ at: Date.now(), ...what });
+    if (this.done.length > DONE_LIMIT) this.done.shift();
+    for (const tell of this.watchers) tell();
   }
 
   setUserControl(on: boolean): void {
@@ -102,6 +126,20 @@ export class Space {
       this.lastUsed = Date.now();
     });
     return result;
+  }
+
+  async runForSession<T>(job: () => Promise<T>): Promise<T> {
+    this.sessionJobs++;
+    try {
+      return await this.run(job);
+    } finally {
+      this.sessionJobs--;
+      this.sessionUntil = Date.now() + WORKING_MS;
+    }
+  }
+
+  get sessionWorking(): boolean {
+    return !this.underUserControl && (this.sessionJobs > 0 || Date.now() < this.sessionUntil);
   }
 
   async saveNow(): Promise<void> {
