@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="{{lang}}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>{{title}}</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="application/json" id="settings">{{settings}}</script>
+<script type="module" src="/main.js"></script>
+<body class="empty">
+<nav id="wall" aria-label="{{spaces}}"></nav>
+<main id="stage">
+  <div class="monitor" id="main">
+    <div class="glass" id="screen">
+      <p id="empty">{{empty}}</p>
+      <img id="picture" alt="" draggable="false">
+      <div id="mark"></div>
+      <textarea id="typing" aria-label="{{text}}" autocapitalize="off" autocomplete="off" spellcheck="false" data-mine></textarea>
+    </div>
+    <div class="strip"><i></i><span id="label"></span><i></i></div>
+  </div>
+</main>
+<section id="desk">
+  <div id="who"><strong role="status"></strong><span id="detail"></span><span id="problem" role="status"></span></div>
+  <button id="take">{{take}}</button>
+  <div id="activity">
+    <h2>{{activity}}</h2>
+    <ol></ol>
+  </div>
+  <div id="tools">
+    <label><span>{{address}}</span><input id="address" aria-label="{{address}}" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" data-mine></label>
+    <input id="text" aria-label="{{text}}" placeholder="{{text}}" data-mine>
+    <div id="keys">
+      <button data-key="Enter" data-mine>{{enter}}</button>
+      <button data-key="Backspace" data-mine>{{erase}}</button>
+      <button data-key="Tab" data-mine>{{tabKey}}</button>
+    </div>
+    <button id="back" data-mine>{{back}}</button>
+    <button id="window" data-mine>{{window}}</button>
+    <p>{{help}}</p>
+  </div>
+</section>
+</body>
+</html>

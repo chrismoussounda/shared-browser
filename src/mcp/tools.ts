@@ -28,12 +28,12 @@ const space = z.string().regex(/^[\w-]{1,40}$/).optional().describe("Name of a k
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
 export function createMcpServer(pool: Pool, session: Session): McpServer {
-  const server = new McpServer({ name: "shared-browser", version: "0.4.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "shared-browser", version: "0.5.0" }, { instructions: INSTRUCTIONS });
 
   const inSpace = async (name: string | undefined, job: (s: Space) => Promise<CallToolResult>, changes = false): Promise<CallToolResult> => {
     try {
       const target = await pool.open({ project: session.project, name: name ?? `(${session.id.slice(0, 8)})`, kept: name !== undefined }, session.id);
-      return await target.run(async () => {
+      return await target.runForSession(async () => {
         if (changes && target.underUserControl) throw new Error("The user has taken control of this space. Wait, then try again.");
         return job(target);
       });
@@ -56,6 +56,7 @@ Steps: open (value: address), click (ref), fill (ref, value: text, option of a l
     "read",
     { description: "Read the page: its text and the elements to act on, each with a ref.", inputSchema: { space, offset: z.number().int().min(0).optional() }, annotations: { readOnlyHint: true } },
     ({ space: name, offset }) => inSpace(name, async (s) => {
+      s.did({ do: "read" });
       if (!offset) await waitForStable(s);
       return text(await read(s, offset));
     }),
@@ -66,6 +67,7 @@ Steps: open (value: address), click (ref), fill (ref, value: text, option of a l
     { description: "Picture of the page. A long full_page comes in several parts, top to bottom. With save, also writes it to files and returns their paths.", inputSchema: { space, full_page: z.boolean().optional(), save: z.boolean().optional() }, annotations: { readOnlyHint: true } },
     ({ space: name, full_page, save }) =>
       inSpace(name, async (s) => {
+        s.did({ do: "screenshot" });
         const { parts, missing } = full_page ? await takeFullPicture(s) : { parts: [await takePicture(s)], missing: 0 };
         const result: CallToolResult = { content: parts.map((part) => ({ type: "image", mimeType: "image/jpeg", data: part.toString("base64") })) };
         if (missing > 0) result.content.push({ type: "text", text: `${missing} px of content are not pictured.` });
@@ -86,6 +88,7 @@ Steps: open (value: address), click (ref), fill (ref, value: text, option of a l
     },
     ({ space: name, urls, sizes }) =>
       inSpace(name, async (s) => {
+        s.did({ do: "tour", detail: String(urls.length) });
         const parsed = sizes.map((size) => size.split("x").map(Number)).map(([width, height]) => ({ width, height }));
         const folder = `${basename(session.project)}-tour-${Date.now()}`;
         return text((await tour(s, urls, parsed, folder)).join("\n"));
@@ -97,6 +100,7 @@ Steps: open (value: address), click (ref), fill (ref, value: text, option of a l
     { description: "Run JavaScript in the page and return its result as JSON. Give an expression, or a function such as () => document.title. Limited to 30 s.", inputSchema: { space, code: z.string() } },
     ({ space: name, code }) =>
       inSpace(name, async (s) => {
+        s.did({ do: "evaluate" });
         const value = await within(EVALUATE_LIMIT, s.page.evaluate(async (source) => {
           const result = (0, eval)(`(${source})`);
           return typeof result === "function" ? await result() : await result;

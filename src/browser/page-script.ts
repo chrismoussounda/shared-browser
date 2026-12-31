@@ -255,3 +255,16 @@ export async function waitForAnimations(max: number): Promise<void> {
   const running = document.getAnimations().filter((a) => a.playState === "running" && a.timeline === document.timeline && a.effect?.getComputedTiming().endTime !== Infinity);
   await Promise.race([Promise.allSettled(running.map((a) => a.finished)), new Promise((r) => setTimeout(r, max))]);
 }
+
+export function locateRef([ref, center]: [string, boolean]): { name: string; x: number; y: number } | undefined {
+  const e = window.__refs?.get(ref)?.deref() as HTMLElement | undefined;
+  if (!e?.isConnected) return undefined;
+  if (center) e.scrollIntoView({ block: "center", behavior: "instant" });
+  const input = e as HTMLInputElement;
+  const labelled = e.getAttribute("aria-labelledby")?.split(" ").map((id) => document.getElementById(id)?.innerText ?? "").join(" ");
+  const field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || e.isContentEditable;
+  const shown = field ? input.placeholder || e.title || input.name : e.innerText?.trim() || e.title || e.querySelector("img")?.alt;
+  const name = (e.getAttribute("aria-label") || labelled || input.labels?.[0]?.innerText || shown || "").trim().split("\n")[0].slice(0, 60);
+  const box = e.getBoundingClientRect();
+  return { name, x: (box.x + box.width / 2) / innerWidth, y: (box.y + box.height / 2) / innerHeight };
+}

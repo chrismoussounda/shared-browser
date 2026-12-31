@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
-import { base, call, data, endSessions, open, session, site, view } from "../testing/harness.ts";
+import { base, call, data, endSessions, open, ref, session, site, view } from "../testing/harness.ts";
 
 test("the local port refuses other pages and callers without the token", async () => {
   assert.equal((await fetch(`${base}/spaces`)).status, 401);
@@ -20,7 +20,7 @@ test("the link given to the user opens the view, even from another site", async 
     const page = await chrome.newPage();
     await page.goto(site);
     await page.evaluate((url) => { location.href = url; }, `${base.replace("127.0.0.1", "localhost")}/enter?key=${readFileSync(join(data, "token"), "utf8")}`);
-    await page.locator("#take").waitFor();
+    await page.locator("#empty").waitFor();
     assert.equal(new URL(page.url()).pathname, "/");
   } finally {
     await chrome.close();
@@ -77,6 +77,78 @@ test("the user in control changes the size of the page, and the session is told"
   await input({ do: "give" });
   assert.match(await call(s, "read"), /the user set the page to 412x780/);
   assert.match(await call(s, "evaluate", { code: "innerWidth" }), /412/);
+});
+
+test("the view is told what the session does and where, never what it types", async () => {
+  await endSessions();
+  await delay(300);
+  const s = await session();
+  const page = await call(s, "act", { steps: [open("/?token=hidden")] });
+  await call(s, "act", { steps: [{ do: "fill", ref: ref(page, "Name"), value: "my secret" }, { do: "press", value: "x" }, { do: "click", ref: ref(page, "Load") }] });
+  const [space] = (await (await view("/spaces")).json()) as { id: string; working: boolean; leftMs: number }[];
+  assert.deepEqual([space.working, space.leftMs], [true, 0]);
+  const reader = (await view(`/stream?steps&space=${space.id}`)).body!.getReader();
+  const told = Buffer.from((await reader.read()).value!).toString();
+  await reader.cancel();
+  const steps = JSON.parse(told.match(/^event: steps\ndata: (.*)$/m)![1]) as { text: string; x?: number; y?: number }[];
+  assert.deepEqual(steps.map((step) => step.text), ["Opens /", "Fills in “Name”", "Presses a key", "Clicks “Load”"]);
+  assert.ok(steps[3].x! > 0 && steps[3].x! < 1 && steps[3].y! > 0 && steps[3].y! < 1);
+  assert.doesNotMatch(told, /my secret|hidden/);
+  const picture = await view(`/thumbnail?space=${space.id}`);
+  assert.equal(picture.headers.get("content-type"), "image/jpeg");
+  assert.ok((await picture.arrayBuffer()).byteLength > 1000);
+  assert.equal((await view("/thumbnail?space=none")).status, 404);
+});
+
+test("the view serves its own files and nothing else", async () => {
+  for (const path of ["/style.css", "/main.js", "/icon.svg", "/fonts/barlow-semi-condensed-latin-500-normal.woff2"]) assert.equal((await view(path)).status, 200, path);
+  for (const path of ["/index.html", "/fonts/OFL.txt", "/..%2fview.ts", "/constructor"]) assert.equal((await view(path)).status, 404, path);
+  assert.equal((await fetch(`${base}/main.js`)).status, 401);
+});
+
+test("the user takes control in the page, clicks, types with accents, and gives back", async () => {
+  await endSessions();
+  await delay(300);
+  const s = await session();
+  await call(s, "act", { steps: [open("/")] });
+  const [x, y] = JSON.parse(await call(s, "evaluate", { code: `() => { const b = document.querySelector("[name=name]").getBoundingClientRect(); return [(b.x + 20) / innerWidth, (b.y + b.height / 2) / innerHeight] }` })) as number[];
+  const chrome = await chromium.launch({ channel: "chrome", headless: true });
+  try {
+    const page = await chrome.newPage({ viewport: { width: 1200, height: 800 } });
+    const problems: string[] = [];
+    page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+    page.on("pageerror", (error) => problems.push(error.message));
+    await page.goto(`${base}/enter?key=${readFileSync(join(data, "token"), "utf8")}`);
+    await page.locator("#picture[src]").waitFor();
+    assert.equal(await page.locator("#wall .monitor").count(), 1);
+    assert.equal(await page.locator("#wall .free").count(), 2);
+    await page.click("#take");
+    await page.locator("body.mine").waitFor();
+    const box = (await page.locator("#picture").boundingBox())!;
+    await page.mouse.click(box.x + x * box.width, box.y + y * box.height);
+    await page.keyboard.insertText("Zoé");
+    await page.keyboard.press("Shift+Backspace");
+    await page.keyboard.insertText("ë");
+    await page.waitForResponse((response) => response.url().endsWith("/spaces"));
+    await delay(500);
+    assert.match(await page.locator("#detail").innerText(), /takes it back in [45]:\d\d/);
+    await page.click("#take");
+    await page.locator("body:not(.mine)").waitFor();
+    assert.match(await call(s, "read"), /"Name" = Zoë/);
+    const busy = call(s, "act", { steps: [{ do: "wait_text", value: "never there" }] });
+    await delay(300);
+    await page.click("#take");
+    await page.locator("body.mine").waitFor();
+    await page.mouse.click(box.x + x * box.width, box.y + y * box.height);
+    const asked = Date.now();
+    await page.click("#take");
+    await page.locator("body:not(.mine)").waitFor();
+    assert.ok(Date.now() - asked < 4000, "giving back does not wait for the click still queued");
+    await busy;
+    assert.deepEqual(problems, []);
+  } finally {
+    await chrome.close();
+  }
 });
 
 test("taking control stops a call that is already running", async () => {

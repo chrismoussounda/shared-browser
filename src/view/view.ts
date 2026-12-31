@@ -6,7 +6,9 @@ import type { Pool } from "../browser/pool.ts";
 import type { Space } from "../browser/space.ts";
 import { signInByHand } from "./sign-in-window.ts";
 import { type Texts, textsFor } from "./texts.ts";
-import { viewPage } from "./view-page.ts";
+import { PAGE_HEADERS, pageFile, viewPage } from "./page.ts";
+import { stepText } from "./step-text.ts";
+import { Thumbnails } from "./thumbnails.ts";
 
 const inputSchema = z.object({
   space: z.string(),
@@ -22,6 +24,7 @@ const idOf = (s: Space) => Buffer.from(`${s.id.project}\0${s.id.name}`).toString
 
 export class View {
   private readonly pool: Pool;
+  private readonly thumbnails = new Thumbnails();
 
   constructor(pool: Pool) {
     this.pool = pool;
@@ -31,13 +34,20 @@ export class View {
     const t = textsFor(req.headers["accept-language"]);
     const json = (value: unknown, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
     if (url.pathname === "/") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'" }).end(viewPage(t));
+      res.writeHead(200, PAGE_HEADERS).end(viewPage(t));
       return;
     }
-    if (url.pathname === "/spaces") return void json((await this.pool.list()).map((s) => ({ id: idOf(s), project: basename(s.id.project), name: s.id.name, kept: s.id.kept, yours: s.underUserControl, url: s.page.url(), ...s.page.viewportSize() })));
+    const file = pageFile(url.pathname);
+    if (file) return void res.writeHead(200, { "content-type": file.type, "cache-control": "no-cache" }).end(file.content);
+    if (url.pathname === "/spaces") return void json((await this.pool.list()).map((space) => this.describe(space)));
+    if (url.pathname === "/thumbnail") {
+      const space = await this.find(url.searchParams.get("space"));
+      const picture = space && (await this.thumbnails.of(space));
+      return void (picture ? res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "no-store" }).end(picture) : res.writeHead(404).end());
+    }
     if (url.pathname === "/stream") {
       const space = await this.find(url.searchParams.get("space"));
-      return space ? this.stream(space, res) : void json({ error: "closed" }, 404);
+      return space ? this.stream(space, res, url.searchParams.has("steps") ? t.lang : undefined) : void json({ error: "closed" }, 404);
     }
     if (url.pathname === "/input" && req.method === "POST") {
       const input = inputSchema.parse(await body());
@@ -47,6 +57,20 @@ export class View {
       return void json(error ? { error } : { ok: true }, error ? 409 : 200);
     }
     res.writeHead(404).end();
+  }
+
+  private describe(space: Space) {
+    return {
+      id: idOf(space),
+      project: basename(space.id.project),
+      name: space.id.name,
+      kept: space.id.kept,
+      yours: space.underUserControl,
+      leftMs: space.userLeftMs,
+      working: space.sessionWorking,
+      url: space.page.url(),
+      ...space.page.viewportSize(),
+    };
   }
 
   private async find(id: string | null): Promise<Space | undefined> {
@@ -95,11 +119,20 @@ export class View {
     });
   }
 
-  private async stream(space: Space, res: ServerResponse): Promise<void> {
+  private async stream(space: Space, res: ServerResponse, stepsIn?: string): Promise<void> {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
     let page: Page | undefined;
     let cdp: CDPSession | undefined;
     let over = false;
+    res.on("error", () => {});
+    const tellSteps = () => {
+      const steps = space.done.map((step) => ({ at: step.at, text: stepText(step, stepsIn!), x: step.x, y: step.y }));
+      if (!res.writableEnded) res.write(`event: steps\ndata: ${JSON.stringify(steps)}\n\n`);
+    };
+    if (stepsIn) {
+      tellSteps();
+      space.watchers.add(tellSteps);
+    }
     const follow = async () => {
       if (over || page === space.page) return;
       page = space.page;
@@ -118,6 +151,7 @@ export class View {
     const timer = setInterval(() => void follow().catch(() => res.end()), 500);
     res.once("close", () => {
       over = true;
+      space.watchers.delete(tellSteps);
       clearInterval(timer);
       void cdp?.detach().catch(() => {});
     });

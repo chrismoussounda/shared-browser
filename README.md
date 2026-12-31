@@ -2,7 +2,7 @@
 
 One Chrome for every Claude Code session on a Windows PC, driven over MCP. Each session works in its own spaces, with its own cookies, and you can watch them live and take control.
 
-![The live view: two open spaces, with the user in control of a demo shop](docs/live-view.png)
+![The live view: three open spaces, and the session that has control clicking in a demo shop](docs/live-view.png)
 
 - **Windows only**: saved logins are encrypted with the data protection of Windows.
 - **Test and demo accounts only**: a session acts by itself in whatever it is signed in to, so never sign in with a personal account.
@@ -39,7 +39,9 @@ Give the full path of the folder, then restart the open sessions.
 node src/open-view.ts
 ```
 
-The page shows every open space live, in French when the browser is in French, else in English. **Take control** pauses the session and lets you click, scroll and type, until you give control back or stop for five minutes. **Open a real window** opens a normal Chrome window for sites that refuse a sign-in without one, such as Google; close it, or give control back, and the login goes into the space.
+The page shows every open space, in French when the browser is in French, else in English. The lamps under a screen are green while its session works and red while you have control. The list says what the session does, never what it types, and a circle marks where it clicks.
+
+**Take control** pauses the session and lets you click, scroll and type in the page, until you give control back or stop for five minutes. **Real window** opens a normal Chrome window for sites that refuse a sign-in without one, such as Google; close it, or give control back, and the login goes into the space.
 
 While you are in control, `POST /input` with `{ "space", "do": "size", "width", "height" }` sets the size of the page (240 to 2560 px), for a client that shows it on a phone. The session is told with its next read.
 
@@ -73,4 +75,4 @@ Each test file starts its own server and its own Chrome; two run at a time. GitH
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The font of the live view, Barlow, is under the [SIL Open Font License](src/view/page/fonts/OFL.txt).
