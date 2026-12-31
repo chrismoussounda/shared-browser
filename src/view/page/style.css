@@ -1,0 +1,163 @@
+@font-face {
+  font-family: Barlow;
+  font-weight: 500;
+  src: url(/fonts/barlow-semi-condensed-latin-500-normal.woff2);
+}
+@font-face {
+  font-family: Barlow;
+  font-weight: 600;
+  src: url(/fonts/barlow-semi-condensed-latin-600-normal.woff2);
+}
+
+:root {
+  color-scheme: light dark;
+  --case: light-dark(#c3ccc6, #222927);
+  --line: light-dark(#a3afa8, #3a4541);
+  --ink: light-dark(#17201c, #e8eee9);
+  --soft: light-dark(#44524b, #a0afa7);
+  --key: light-dark(#f4f3ea, #36403c);
+  --key-edge: light-dark(#8d9a93, #0f1312);
+  --field: light-dark(#e3e9e4, #171c1a);
+  --monitor: #141817;
+  --monitor-ink: #dfe7e1;
+  --monitor-soft: #93a199;
+  --lamp-off: #26302c;
+  --green: #4fc07d;
+  --red: #dd2f18;
+  --red-edge: #8f1c0d;
+}
+
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  height: 100dvh;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 292px;
+  gap: 18px 20px;
+  padding: 16px 20px 20px;
+  background: var(--case);
+  color: var(--ink);
+  font: 500 16px/1.3 Barlow, "Arial Narrow", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+button, input { font: inherit; color: inherit }
+button { cursor: pointer }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px }
+
+.monitor { padding: 5px 5px 0; border: 0; border-radius: 6px; background: var(--monitor); color: var(--monitor-ink) }
+.glass { position: relative; display: grid; place-items: center; overflow: hidden; border-radius: 2px }
+.strip { display: flex; align-items: center; gap: 8px; padding: 0 3px; white-space: nowrap }
+.strip > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; color: var(--monitor-soft) }
+.strip b { font-weight: 600; color: var(--monitor-ink) }
+.strip i { flex: none; width: 18px; height: 8px; border-radius: 1.5px; background: var(--lamp-off); transition: background-color .12s }
+.working .strip i { background: var(--green) }
+.yours .strip i { background: var(--red) }
+
+#wall { grid-column: 1 / 3; display: grid; grid-template-columns: repeat(var(--screens, 8), minmax(0, 1fr)); gap: 12px }
+#wall .monitor { position: relative; min-width: 0 }
+#wall .glass { aspect-ratio: 16 / 10 }
+#wall img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
+#wall img:not([src]) { visibility: hidden }
+#wall .strip { height: 44px; line-height: 1.2 }
+#wall .strip b, #wall .strip small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px }
+#wall .strip small { font-size: 13px }
+#wall [aria-pressed=true]::after { content: ""; position: absolute; inset: auto 0 -9px; height: 4px; border-radius: 2px; background: var(--ink) }
+#wall .yours[aria-pressed=true]::after { background: var(--red) }
+#wall .free { display: grid; place-items: center; min-height: 100px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--soft); font-size: 14px }
+
+#stage { min-width: 0; min-height: 0; display: grid; place-items: start center }
+#main { padding: 9px 9px 0; border-radius: 9px; transition: box-shadow .12s }
+#main.yours { box-shadow: 0 0 0 5px var(--red) }
+#main:has(#typing:focus) { outline: 2px solid var(--ink); outline-offset: 6px }
+#main .strip { height: 40px; gap: 14px; font-size: 17px }
+#main .strip i { width: 44px; height: 13px }
+#screen { margin: 0 auto }
+#picture { display: block; width: 100%; height: 100%; user-select: none; touch-action: pan-x pan-y }
+#picture:not([src]), .empty #picture { display: none }
+.yours #picture { cursor: crosshair; touch-action: none }
+#typing { position: absolute; inset: auto auto 0 0; width: 1px; height: 1px; padding: 0; border: 0; outline: 0; opacity: 0; resize: none }
+#empty { display: none; max-width: 24em; margin: 0; padding: 32px; color: var(--monitor-soft); font-size: 21px; text-align: center; text-wrap: balance }
+.empty #empty { display: block }
+#mark { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 4px solid var(--red); border-radius: 50%; opacity: 0; pointer-events: none }
+#mark.hit { animation: hit 1.5s ease-out }
+@keyframes hit {
+  0% { opacity: 0; transform: scale(2.1) }
+  18%, 70% { opacity: 1; transform: scale(1) }
+  100% { opacity: 0 }
+}
+
+#desk { min-height: 0; display: flex; flex-direction: column; gap: 18px }
+.empty #desk { visibility: hidden }
+#who strong { display: block; font-weight: 600; font-size: 25px; line-height: 1.1 }
+#who span:not(:empty) { display: block; margin-top: 5px; color: var(--soft); overflow-wrap: anywhere }
+#take {
+  min-height: 84px;
+  margin-bottom: 5px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--key);
+  box-shadow: inset 0 0 0 1.5px var(--key-edge), 0 5px 0 var(--key-edge);
+  font-weight: 600;
+  font-size: 23px;
+  transition: transform .08s, box-shadow .08s;
+}
+#take:active { transform: translateY(4px); box-shadow: inset 0 0 0 1.5px var(--key-edge), 0 1px 0 var(--key-edge) }
+.mine #take { background: var(--red); color: #fff; transform: translateY(3px); box-shadow: 0 2px 0 var(--red-edge) }
+
+#activity { flex: 1; min-height: 0; overflow: auto }
+.mine #activity { display: none }
+h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600 }
+ol { margin: 0; padding: 0; list-style: none }
+li { display: grid; grid-template-columns: 62px 1fr; gap: 10px; padding: 8px 0; border-top: 1.5px solid var(--line); color: var(--soft); overflow-wrap: anywhere }
+li:first-child { color: var(--ink); font-weight: 600 }
+li.new { animation: arrive .25s ease-out }
+@keyframes arrive { from { opacity: 0; transform: translateY(-8px) } }
+
+#tools { display: none; grid-template-columns: 1fr 1fr; gap: 10px }
+.mine #tools { display: grid }
+#tools label, #tools p { grid-column: 1 / 3 }
+#tools p { margin: 4px 0 0; color: var(--soft) }
+#tools input { width: 100%; min-height: 46px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 6px; background: var(--field) }
+#tools label input { margin-top: 5px }
+#tools button { min-height: 46px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--key); box-shadow: inset 0 0 0 1.5px var(--key-edge) }
+#text, #keys { display: none }
+
+@media (max-width: 1000px) {
+  #wall { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 150px; justify-content: start; overflow-x: auto; margin: -4px -4px -9px; padding: 4px 4px 9px }
+  #wall .free { display: none }
+}
+
+@media (max-width: 760px) {
+  body { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); gap: 16px; padding: 10px 12px 14px }
+  body.mine { grid-template-rows: minmax(0, 1fr) auto }
+  #wall { grid-column: 1; grid-auto-columns: 112px; gap: 9px }
+  .mine #wall { display: none }
+  #wall .strip { height: 38px; gap: 5px }
+  #wall .strip i { width: 9px }
+  #main { padding: 6px 6px 0 }
+  #main .strip { height: 32px; font-size: 15px }
+  #main .strip i { width: 28px; height: 10px }
+  #desk { display: grid; grid-template-columns: 1fr 148px; gap: 10px 12px; align-items: center }
+  #take { min-height: 58px; font-size: 18px }
+  #who strong { font-size: 19px }
+  #who span:not(:empty) { margin-top: 2px; font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+  #activity, #tools p, #tools label span { display: none }
+  #tools { grid-column: 1 / 3; gap: 8px }
+  #tools label input { margin: 0 }
+  #text, #keys { grid-column: 1 / 3 }
+  #text { display: block }
+  #keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
+}
+
+@media (pointer: coarse) {
+  #text, #keys { grid-column: 1 / 3 }
+  #text { display: block }
+  #keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important }
+  li.new { animation: none }
+  #mark.hit { animation: blink 1.5s step-end }
+  @keyframes blink { 0% { opacity: 1 } 100% { opacity: 0 } }
+}
